@@ -101,7 +101,7 @@ object OfflineSharingBackup {
         return writePdf(context, "Statement-${safe(customer.name)}", lines)
     }
 
-    fun createReceipt(context: Context, sale: SaleRecord, items: List<SaleLineRecord>, businessName: String): File {
+    fun createReceipt(context: Context, sale: SaleRecord, items: List<SaleLineRecord>, businessName: String, documentTitle: String = "SALES RECEIPT"): File {
         val pdf = PdfDocument()
         val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         val canvas = page.canvas
@@ -112,7 +112,7 @@ object OfflineSharingBackup {
         val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1f; color = android.graphics.Color.LTGRAY }
         var y = 52f
         canvas.drawText(businessName.ifBlank { "Easy Khata" }.take(42), 36f, y, title); y += 30f
-        canvas.drawText("SALES RECEIPT", 36f, y, heading); y += 24f
+        canvas.drawText(documentTitle.take(32), 36f, y, heading); y += 24f
         canvas.drawLine(36f, y, 559f, y, rule); y += 22f
         canvas.drawText("Receipt No: ${sale.receiptNo}", 36f, y, body)
         canvas.drawText("Date: ${sale.createdAt.take(24)}", 330f, y, body); y += 20f
@@ -148,7 +148,7 @@ object OfflineSharingBackup {
         canvas.drawLine(36f, y, 559f, y, rule); y += 22f
         canvas.drawText("Thank you for your business", 36f, y, muted)
         pdf.finishPage(page)
-        val file = File(context.cacheDir, "Receipt-${safe(sale.receiptNo)}.pdf")
+        val file = File(context.cacheDir, "${safe(documentTitle)}-${safe(sale.receiptNo)}.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         return file
