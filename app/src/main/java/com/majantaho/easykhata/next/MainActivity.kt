@@ -64,9 +64,9 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching {
             val dbFile = context.getDatabasePath("easykhata_next_local.db")
+            val staged = OfflineSharingBackup.validateAndExtractBackup(context, uri)
             database.close()
             OfflineSharingBackup.backupFolder(context)?.let { tree -> if (dbFile.exists()) OfflineSharingBackup.createBackup(context, dbFile).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }
-            val staged = OfflineSharingBackup.validateAndExtractBackup(context, uri)
             OfflineSharingBackup.replaceDatabase(dbFile, staged)
             onRestart()
         }.onFailure { backupMessage = it.message ?: "Restore failed" }
@@ -359,7 +359,7 @@ private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit
         HorizontalDivider()
         Text("Storage: local device database", fontWeight = FontWeight.SemiBold)
         Text("Offline backup folder", fontWeight = FontWeight.SemiBold)
-        Text("Choose a folder in Documents/EasyKhata Next. Backups are stored in its Backups subfolder.", style = MaterialTheme.typography.bodySmall)
+        Text("Select the Documents folder. The app creates EasyKhata Next/Backups automatically.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) { Text("Choose backup folder") }
         Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Back up now") }
         OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text("Restore from backup file") }
