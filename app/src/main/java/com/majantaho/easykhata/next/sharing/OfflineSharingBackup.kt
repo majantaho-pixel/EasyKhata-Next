@@ -101,7 +101,7 @@ object OfflineSharingBackup {
         return writePdf(context, "Statement-${safe(customer.name)}", lines)
     }
 
-    fun createReceipt(context: Context, sale: SaleRecord, items: List<SaleLineRecord>, businessName: String, documentTitle: String = "SALES RECEIPT"): File {
+    fun createReceipt(context: Context, sale: SaleRecord, items: List<SaleLineRecord>, businessName: String, documentTitle: String = "SALES RECEIPT", businessPhone: String = ""): File {
         val pdf = PdfDocument()
         val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         val canvas = page.canvas
@@ -111,7 +111,8 @@ object OfflineSharingBackup {
         val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = android.graphics.Color.DKGRAY }
         val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1f; color = android.graphics.Color.LTGRAY }
         var y = 52f
-        canvas.drawText(businessName.ifBlank { "Easy Khata" }.take(42), 36f, y, title); y += 30f
+        canvas.drawText(businessName.ifBlank { "Easy Khata" }.take(42), 36f, y, title); y += 26f
+        if (businessPhone.isNotBlank()) { canvas.drawText(businessPhone.take(36), 36f, y, muted); y += 18f }
         canvas.drawText(documentTitle.take(32), 36f, y, heading); y += 24f
         canvas.drawLine(36f, y, 559f, y, rule); y += 22f
         canvas.drawText("Receipt No: ${sale.receiptNo}", 36f, y, body)
