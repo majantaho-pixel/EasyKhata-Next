@@ -1,24 +1,20 @@
-# EasyKhata Next
+# Easy Khata Next
 
-A separate Android application intended to reproduce the observable workflows and business behaviour of Easy Khata 7.0.17 before introducing any new features.
+A clean-room Android reconstruction project based on the supplied Easy Khata 7.0.17 APK/XAPK and user-provided walkthrough evidence.
 
-## Non-negotiable baseline
-- Audit the supplied Easy Khata 7.0.17 XAPK before implementing screens or business rules.
-- Preserve existing workflows, calculations, validations, and user-visible behaviour wherever they can be established from the APK and user-provided app walkthroughs.
-- Do not introduce new features or redesign the UI during the baseline-reproduction stage.
-- Record unknown or server-dependent behaviour rather than inventing it.
-- Build and distribute test APKs through GitHub Actions.
+## Android app
+- Application ID: `com.majantaho.easykhata.next`
+- Display name: Easy Khata Next
+- Kotlin + Jetpack Compose
+- Local SQLite persistence
+- Debug APK is built by GitHub Actions on every push to `main`.
 
-## Separate installation
-The new app will use a distinct Android application ID: `com.majantaho.easykhata.next`. This allows Easy Khata Next to be installed alongside the original app. It will have its own app sandbox and database; Android does not automatically share the original app's private data.
+## Current implementation status
+The first source scaffold includes a locally persisted customer list, customer creation, account ledger, and basic give/receive ledger entries. It is an early implementation foundation, **not yet a complete parity recreation** of the original Easy Khata app.
 
-## Build and validation policy
-A build is not considered a baseline release until the core workflows have been implemented and tested. GitHub Actions will produce a downloadable APK artifact from the repository's Android project. No APK will be described as feature-complete until it passes the documented acceptance tests.
+The APK/XAPK is compiled software, not the original source project. Server-dependent features and undocumented behaviour cannot be reproduced exactly without lawful API documentation or further runtime evidence.
 
-## Current status
-Repository scope and initial APK findings are being documented. The supplied XAPK is a compiled distribution, not the original source project; behavioural reconstruction therefore requires static APK analysis plus screen-by-screen runtime evidence.
+See [baseline reconstruction notes](docs/BASELINE_RECONSTRUCTION.md) for evidence, constraints, and acceptance requirements.
 
-## Project documentation
-- [Baseline reconstruction and APK analysis](docs/BASELINE_RECONSTRUCTION.md)
-- [Confirmed product requirements: purchase cost, profit, customer receipts, flexible sales](docs/FEATURE_REQUIREMENTS.md)
-
+## Build
+GitHub Actions: **Android APK**. Download the `easykhata-next-debug-apk` artifact from the completed workflow run.
