@@ -62,4 +62,60 @@ class MoneyParserTest {
             MoneyParser.paisaToRupees(-1L)
         }
     }
+
+    @Test
+    fun convertsMoneyToWeightAtExactRate() {
+        assertEquals(100, SaleQuantityCalculator.amountToGrams(10_000L, 100_000L))
+        assertEquals(250, SaleQuantityCalculator.amountToGrams(25_000L, 100_000L))
+    }
+
+    @Test
+    fun roundsMoneyToWeightHalfUp() {
+        assertEquals(67, SaleQuantityCalculator.amountToGrams(10_000L, 150_000L))
+    }
+
+    @Test
+    fun convertsWeightToMoneyAtExactRate() {
+        assertEquals(25_000L, SaleQuantityCalculator.gramsToAmount(250, 100_000L))
+        assertEquals(100L, SaleQuantityCalculator.gramsToAmount(1, 100_000L))
+    }
+
+    @Test
+    fun roundsWeightToMoneyHalfUp() {
+        assertEquals(1L, SaleQuantityCalculator.gramsToAmount(1, 500L))
+    }
+
+    @Test
+    fun rejectsNonPositiveMoneyOrRateForWeightConversion() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SaleQuantityCalculator.amountToGrams(0L, 100_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SaleQuantityCalculator.amountToGrams(100L, 0L)
+        }
+    }
+
+    @Test
+    fun rejectsNonPositiveWeightOrRateForMoneyConversion() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SaleQuantityCalculator.gramsToAmount(0, 100_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SaleQuantityCalculator.gramsToAmount(10, -1L)
+        }
+    }
+
+    @Test
+    fun detectsWeightConversionIntegerOverflow() {
+        assertThrows(ArithmeticException::class.java) {
+            SaleQuantityCalculator.amountToGrams(Long.MAX_VALUE, 1L)
+        }
+    }
+
+    @Test
+    fun detectsMoneyConversionLongOverflow() {
+        assertThrows(ArithmeticException::class.java) {
+            SaleQuantityCalculator.gramsToAmount(Int.MAX_VALUE, Long.MAX_VALUE)
+        }
+    }
 }
