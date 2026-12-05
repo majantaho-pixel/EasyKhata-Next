@@ -189,7 +189,7 @@ private fun OverviewScreen(customerCount: Int, productCount: Int, saleCount: Int
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SummaryCard("Sales", saleCount.toString(), Modifier.weight(1f), onSale)
-            SummaryCard("Net profit", money(report.profitPaisa), Modifier.weight(1f) {})
+            SummaryCard("Net sales", money(report.netSalesPaisa), Modifier.weight(1f), {})
         } }
         item { Text("This month", style = MaterialTheme.typography.titleLarge) }
         item { ReportMetrics(report) }
@@ -295,7 +295,7 @@ private fun ReportsScreen(report: MonthlyReport, month: String) {
         item { Text("Monthly business report", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
         item { Text("Reporting period: $month") }
         item { ReportMetrics(report) }
-        item { Text("Profit is calculated from recorded sale value minus the private product cost, adjusted for recorded returns.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("Private purchase-cost and profit figures are withheld until owner-only access protection is implemented.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 @Composable
@@ -306,9 +306,6 @@ private fun ReportMetrics(r: MonthlyReport) {
             Metric("Returns", -r.returnsPaisa)
             HorizontalDivider()
             Metric("Net sales", r.netSalesPaisa, true)
-            Metric("Product cost", r.netCostPaisa)
-            HorizontalDivider()
-            Metric("Net gross profit", r.profitPaisa, true)
         }
     }
 }
