@@ -30,7 +30,7 @@ object OfflineSharingBackup {
 
     fun createBackup(context: Context, databaseFile: File): File {
         require(databaseFile.exists()) { "Local database does not exist yet" }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
         val output = File(context.cacheDir, "EasyKhata-Backup-$stamp.ekbackup")
         ZipOutputStream(BufferedOutputStream(FileOutputStream(output))).use { zip ->
             zip.putNextEntry(ZipEntry("database/$DB_NAME"))
@@ -44,7 +44,8 @@ object OfflineSharingBackup {
     fun copyBackupToFolder(context: Context, backup: File, treeUri: Uri): String {
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("Backup folder permission is unavailable")
         require(root.canWrite()) { "Selected backup folder is not writable" }
-        val folder = root.findFile("Backups")?.takeIf { it.isDirectory } ?: root.createDirectory("Backups") ?: error("Cannot create Backups folder")
+        val appFolder = root.findFile("EasyKhata Next")?.takeIf { it.isDirectory } ?: root.createDirectory("EasyKhata Next") ?: error("Cannot create EasyKhata Next folder")
+        val folder = appFolder.findFile("Backups")?.takeIf { it.isDirectory } ?: appFolder.createDirectory("Backups") ?: error("Cannot create Backups folder")
         val target = folder.createFile("application/octet-stream", backup.name) ?: error("Cannot create backup file")
         context.contentResolver.openOutputStream(target.uri, "w")!!.use { out -> backup.inputStream().use { it.copyTo(out) } }
         folder.listFiles().filter { it.isFile && it.name?.endsWith(".ekbackup") == true }
@@ -54,13 +55,19 @@ object OfflineSharingBackup {
 
     fun validateAndExtractBackup(context: Context, archiveUri: Uri): File {
         val staged = File(context.cacheDir, "restore-$DB_NAME")
-        var manifest = ""; var found = false
+        var manifest = ""; var found = false; var extractedBytes = 0L
         ZipInputStream(BufferedInputStream(context.contentResolver.openInputStream(archiveUri)!!)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 when (entry.name) {
                     "manifest.properties" -> manifest = zip.readBytes().toString(Charsets.UTF_8)
-                    "database/$DB_NAME" -> { FileOutputStream(staged).use { zip.copyTo(it) }; found = true }
+                    "database/$DB_NAME" -> {
+                        FileOutputStream(staged).use { out ->
+                            val buffer = ByteArray(8192)
+                            while (true) { val count = zip.read(buffer); if (count < 0) break; extractedBytes += count; require(extractedBytes <= 200L * 1024L * 1024L) { "Backup database exceeds the 200 MB safety limit" }; out.write(buffer, 0, count) }
+                        }
+                        found = true
+                    }
                 }
                 zip.closeEntry()
             }
