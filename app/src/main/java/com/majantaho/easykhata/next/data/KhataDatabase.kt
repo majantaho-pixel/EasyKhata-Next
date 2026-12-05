@@ -18,7 +18,7 @@ data class SaleLineRecord(val id: Long, val productId: Long, val productName: St
 data class LedgerRecord(val id: Long, val title: String, val amountPaisa: Long, val type: String, val createdAt: String, val receiptNo: String?)
 data class MonthlyReport(val grossPaisa: Long, val returnsPaisa: Long, val netSalesPaisa: Long, val grossCostPaisa: Long, val returnedCostPaisa: Long, val netCostPaisa: Long, val profitPaisa: Long)
 
-class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next.db", null, 3) {
+class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next_local.db", null, 1) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -34,26 +34,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         db.execSQL("CREATE INDEX idx_sale_items_sale ON sale_items(sale_id)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            db.execSQL("ALTER TABLE customers ADD COLUMN balance_paisa INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE customers ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
-            db.execSQL("ALTER TABLE ledger ADD COLUMN amount_paisa INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE ledger ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
-            db.execSQL("ALTER TABLE ledger ADD COLUMN receipt_no TEXT")
-            db.execSQL("CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE,rate_paisa_per_kg INTEGER NOT NULL DEFAULT 0,cost_paisa_per_kg INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL DEFAULT '')")
-            db.execSQL("CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY AUTOINCREMENT,receipt_no TEXT NOT NULL UNIQUE,customer_id INTEGER,customer_name_snapshot TEXT NOT NULL DEFAULT '',total_paisa INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'COMPLETED',created_at TEXT NOT NULL DEFAULT '',notes TEXT NOT NULL DEFAULT '')")
-            db.execSQL("CREATE TABLE IF NOT EXISTS sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER NOT NULL,product_id INTEGER,product_name TEXT NOT NULL,grams INTEGER NOT NULL,rate_paisa_per_kg INTEGER NOT NULL,cost_paisa_per_kg INTEGER NOT NULL,line_total_paisa INTEGER NOT NULL,returned_grams INTEGER NOT NULL DEFAULT 0)")
-        }
-        if (oldVersion < 3) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS sale_returns(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_item_id INTEGER NOT NULL,grams INTEGER NOT NULL,amount_paisa INTEGER NOT NULL,cost_paisa INTEGER NOT NULL,created_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '')")
-            db.execSQL("CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_ledger_customer ON ledger(customer_id,created_at)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(created_at)")
-            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id)")
-        }
-    }
-
+    // This is a new, pre-release local database. A distinct filename prevents\n    // collisions with the earlier scaffold schema; future changes must use explicit migrations.\n    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {\n        // No released schema exists yet. Never destructively recreate user data here.\n    }\n
     private fun now(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
     private fun moneyForGrams(rate: Long, grams: Int): Long =
         BigDecimal.valueOf(rate).multiply(BigDecimal.valueOf(grams.toLong()))
@@ -110,7 +91,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             val total=lines.sumOf { moneyForGrams(it.ratePaisaPerKg,it.grams) }
             val stamp=now()
             val datePart=SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(Date())
-            val receipt="BILL-$datePart"
+            val receipt="BILL-$datePart-${java.util.UUID.randomUUID().toString().take(6)}"
             val saleId=db.insertOrThrow("sales",null,ContentValues().apply {
                 put("receipt_no",receipt); if(customerId==null) putNull("customer_id") else put("customer_id",customerId)
                 put("customer_name_snapshot",customerName); put("total_paisa",total); put("created_at",stamp); put("notes",notes)
@@ -174,6 +155,34 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    /**
+     * Manual account entry. Positive customer balance means the customer owes the owner.
+     * GAVE increases that balance; RECEIVED decreases it.
+     */
+    fun addLedger(customerId: Long, title: String, amountPaisa: Long, type: String) {
+        require(title.isNotBlank() && amountPaisa > 0)
+        require(type == "GAVE" || type == "RECEIVED") { "Unsupported manual ledger type" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val exists = db.rawQuery("SELECT 1 FROM customers WHERE id=?", arrayOf(customerId.toString())).use { it.moveToFirst() }
+            require(exists) { "Customer not found" }
+            val stamp = now()
+            db.insertOrThrow("ledger", null, ContentValues().apply {
+                put("customer_id", customerId)
+                put("title", title.trim())
+                put("amount_paisa", amountPaisa)
+                put("type", type)
+                put("created_at", stamp)
+            })
+            val delta = if (type == "GAVE") amountPaisa else -amountPaisa
+            db.execSQL("UPDATE customers SET balance_paisa=balance_paisa+? WHERE id=?", arrayOf(delta, customerId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun ledger(customerId: Long): List<LedgerRecord> {
