@@ -1,6 +1,10 @@
 package com.majantaho.easykhata.next
 
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import com.majantaho.easykhata.next.sharing.OfflineSharingBackup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -37,14 +41,39 @@ private fun todayMonth(): String = SimpleDateFormat("yyyy-MM", Locale.US).format
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val repository = SqliteKhataRepository(KhataDatabase(this))
-        setContent { MaterialTheme { EasyKhataApp(repository) } }
+        val database = KhataDatabase(this)
+        val repository = SqliteKhataRepository(database)
+        setContent { MaterialTheme { EasyKhataApp(repository, database) { recreate() } } }
+    }
+    override fun onStop() {
+        super.onStop()
+        val dbFile = getDatabasePath("easykhata_next_local.db")
+        val tree = OfflineSharingBackup.backupFolder(this)
+        if (tree != null && dbFile.exists()) Thread { runCatching { OfflineSharingBackup.createBackup(this, dbFile).also { OfflineSharingBackup.copyBackupToFolder(this, it, tree) } } }.start()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EasyKhataApp(repository: KhataRepository) {
+private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, onRestart: () -> Unit) {
+    val context = LocalContext.current
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) runCatching { OfflineSharingBackup.saveBackupFolder(context, uri); backupMessage = "Backup folder selected" }.onFailure { backupMessage = it.message }
+    }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching {
+            val dbFile = context.getDatabasePath("easykhata_next_local.db")
+            database.close()
+            OfflineSharingBackup.backupFolder(context)?.let { tree -> if (dbFile.exists()) OfflineSharingBackup.createBackup(context, dbFile).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }
+            val staged = OfflineSharingBackup.validateAndExtractBackup(context, uri)
+            OfflineSharingBackup.replaceDatabase(dbFile, staged)
+            onRestart()
+        }.onFailure { backupMessage = it.message ?: "Restore failed" }
+    }
+    LaunchedEffect(Unit) {
+        OfflineSharingBackup.backupFolder(context)?.let { tree -> Thread { runCatching { val db = context.getDatabasePath("easykhata_next_local.db"); if (db.exists()) OfflineSharingBackup.createBackup(context, db).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } } }.start() }
+    }
     val customers = remember(repository) { CustomerService(repository) }
     val ledger = remember(repository) { LedgerService(repository) }
     val products = remember(repository) { ProductService(repository) }
@@ -119,16 +148,16 @@ private fun EasyKhataApp(repository: KhataRepository) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (selectedCustomer != null && selected != null) {
-                CustomerAccount(selected, ledger.history(selected.id), onAdd = { showLedgerDialog = true })
+                CustomerAccount(selected, ledger.history(selected.id), onAdd = { showLedgerDialog = true }, onShare = { runCatching { OfflineSharingBackup.createCustomerStatement(context, selected, ledger.history(selected.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share customer statement") }.onFailure { backupMessage = it.message } })
             } else when (screen) {
                 Screen.HOME -> OverviewScreen(customerRows.size, productRows.size, saleRows.size, report, onCustomers = { screen = Screen.CUSTOMERS }, onSale = { showSaleDialog = true })
                 Screen.CUSTOMERS -> CustomersScreen(customerRows, onSelect = { selectedCustomer = it; screen = Screen.CUSTOMERS })
                 Screen.PRODUCTS -> ProductsScreen(productRows, onEdit = { editingProduct = it; showProductDialog = true }, onArchive = {
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
-                Screen.SALES -> SalesScreen(saleRows)
+                Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
                 Screen.REPORTS -> ReportsScreen(report, month)
-                Screen.SETTINGS -> SettingsScreen(settings)
+                Screen.SETTINGS -> SettingsScreen(settings, onChooseFolder = { folderPicker.launch(null) }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
             }
         }
     }
@@ -173,6 +202,7 @@ private fun EasyKhataApp(repository: KhataRepository) {
             }.onFailure { message = it.message ?: "Could not complete sale" }
         }
     )
+    backupMessage?.let { text -> AlertDialog(onDismissRequest = { backupMessage = null }, title = { Text("Backup and sharing") }, text = { Text(text ?: "") }, confirmButton = { TextButton(onClick = { backupMessage = null }) { Text("OK") } }) }
     message?.let { text ->
         AlertDialog(onDismissRequest = { message = null }, title = { Text("Easy Khata") }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } })
@@ -223,7 +253,7 @@ private fun CustomersScreen(rows: List<CustomerRecord>, onSelect: (Long) -> Unit
     }
 }
 @Composable
-private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord>, onAdd: () -> Unit) {
+private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord>, onAdd: () -> Unit, onShare: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
@@ -236,6 +266,7 @@ private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Account history", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onShare) { Icon(Icons.Default.Share, null); Text("Share PDF") }
             TextButton(onClick = onAdd) { Icon(Icons.Default.Add, null); Text("Entry") }
         }
         if (entries.isEmpty()) EmptyState("No transactions", "Transactions for this customer will appear here.")
@@ -276,14 +307,14 @@ private fun ProductsScreen(rows: List<ProductRecord>, onEdit: (ProductRecord) ->
     }
 }
 @Composable
-private fun SalesScreen(rows: List<SaleRecord>) {
+private fun SalesScreen(rows: List<SaleRecord>, onShare: (SaleRecord) -> Unit) {
     if (rows.isEmpty()) EmptyState("No sales yet", "Create a sale to generate a receipt and update the customer's account.")
     else LazyColumn {
         items(rows, key = { it.id }) { s ->
             ListItem(
                 headlineContent = { Text(s.receiptNo, fontWeight = FontWeight.Medium) },
                 supportingContent = { Text("${s.customerName} • ${s.createdAt}") },
-                trailingContent = { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold) }
+                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold); IconButton(onClick = { onShare(s) }) { Icon(Icons.Default.Share, "Share receipt PDF") } } }
             )
             HorizontalDivider()
         }
@@ -317,7 +348,7 @@ private fun Metric(label: String, value: Long, strong: Boolean = false) {
     }
 }
 @Composable
-private fun SettingsScreen(settings: SettingsService) {
+private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
     var businessName by remember { mutableStateOf(settings.get("business_name", "My Business")) }
     var currency by remember { mutableStateOf(settings.get("currency", "PKR")) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -327,7 +358,12 @@ private fun SettingsScreen(settings: SettingsService) {
         Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text("Save settings") }
         HorizontalDivider()
         Text("Storage: local device database", fontWeight = FontWeight.SemiBold)
-        Text("This version does not use a server, cloud account, or network API. Backups and WhatsApp statement sharing are handled in the next implementation step.", style = MaterialTheme.typography.bodySmall)
+        Text("Offline backup folder", fontWeight = FontWeight.SemiBold)
+        Text("Choose a folder in Documents/EasyKhata Next. Backups are stored in its Backups subfolder.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) { Text("Choose backup folder") }
+        Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Back up now") }
+        OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text("Restore from backup file") }
+        Text("Automatic backup is attempted on app launch and when the app moves to the background, if folder access remains available.", style = MaterialTheme.typography.bodySmall)
     }
 }
 @Composable
