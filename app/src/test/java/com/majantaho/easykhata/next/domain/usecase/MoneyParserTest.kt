@@ -113,6 +113,17 @@ class MoneyParserTest {
     }
 
     @Test
+    fun roundsAmountEnteredAtRupeesTwoHundredAndRateSeventeenHundredPerKgToNearestGram() {
+        val enteredAmount = MoneyParser.rupeesToPaisa("200")
+        val grams = SaleQuantityCalculator.amountToGrams(enteredAmount, MoneyParser.rupeesToPaisa("1700"))
+        assertEquals(118, grams)
+        // The sale line retains the exact Rs 200 entered by the customer;
+        // the rounded 118 g is its display/quantity approximation.
+        assertEquals(20_000L, enteredAmount)
+        assertEquals(20_060L, SaleQuantityCalculator.gramsToAmount(grams, 170_000L))
+    }
+
+    @Test
     fun detectsMoneyConversionLongOverflow() {
         assertThrows(ArithmeticException::class.java) {
             SaleQuantityCalculator.gramsToAmount(Int.MAX_VALUE, Long.MAX_VALUE)
