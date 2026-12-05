@@ -34,7 +34,12 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         db.execSQL("CREATE INDEX idx_sale_items_sale ON sale_items(sale_id)")
     }
 
-    // This is a new, pre-release local database. A distinct filename prevents\n    // collisions with the earlier scaffold schema; future changes must use explicit migrations.\n    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {\n        // No released schema exists yet. Never destructively recreate user data here.\n    }\n
+    // This is a new, pre-release local database. A distinct filename prevents
+    // collisions with the earlier scaffold schema; future changes must use explicit migrations.
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // No released schema exists yet. Never destructively recreate user data here.
+    }
+
     private fun now(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
     private fun moneyForGrams(rate: Long, grams: Int): Long =
         BigDecimal.valueOf(rate).multiply(BigDecimal.valueOf(grams.toLong()))
