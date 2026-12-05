@@ -37,6 +37,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE customers ADD COLUMN balance_paisa INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE customers ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE ledger ADD COLUMN amount_paisa INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE ledger ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE ledger ADD COLUMN receipt_no TEXT")
@@ -155,7 +156,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         db.beginTransaction()
         try {
             val row=db.rawQuery("SELECT grams,returned_grams,rate_paisa_per_kg,cost_paisa_per_kg,s.sale_id,s.customer_id FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE i.id=?",arrayOf(saleItemId.toString()))
-            val original:Int; val returned:Int; val rate:Long; val cost:Long; val saleId:Long; val customerId:Long?
+            var original=0; var returned=0; var rate=0L; var cost=0L; var saleId=0L; var customerId:Long?
             row.use { if(!it.moveToFirst()) throw IllegalArgumentException("Sale item not found")
                 original=it.getInt(0); returned=it.getInt(1); rate=it.getLong(2); cost=it.getLong(3); saleId=it.getLong(4); customerId=if(it.isNull(5)) null else it.getLong(5)
             }
@@ -187,10 +188,10 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         val db=readableDatabase
         val gross=db.rawQuery("SELECT COALESCE(SUM(total_paisa),0) FROM sales WHERE substr(created_at,1,7)=? AND status='COMPLETED'",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
         val returned=db.rawQuery("SELECT COALESCE(SUM(r.amount_paisa),0) FROM sale_returns r JOIN sale_items i ON i.id=r.sale_item_id JOIN sales s ON s.id=i.sale_id WHERE substr(r.created_at,1,7)=?",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
-        val cost=db.rawQuery("SELECT COALESCE(SUM((i.grams-i.returned_grams)*i.cost_paisa_per_kg/1000),0) FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE substr(s.created_at,1,7)=?",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
         val grossCost=db.rawQuery("SELECT COALESCE(SUM(i.grams*i.cost_paisa_per_kg/1000),0) FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE substr(s.created_at,1,7)=?",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
-        val reversedCost=grossCost-cost
-        return MonthlyReport(gross,returned,gross-returned,grossCost,reversedCost,cost,gross-returned-cost)
+        val reversedCost=db.rawQuery("SELECT COALESCE(SUM(r.cost_paisa),0) FROM sale_returns r WHERE substr(r.created_at,1,7)=?",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
+        val netCost=grossCost-reversedCost
+        return MonthlyReport(gross,returned,gross-returned,grossCost,reversedCost,netCost,gross-returned-netCost)
     }
 
     fun setting(key: String, fallback: String): String = readableDatabase.rawQuery("SELECT value FROM app_settings WHERE key=?",arrayOf(key)).use { if(it.moveToFirst()) it.getString(0) else fallback }
