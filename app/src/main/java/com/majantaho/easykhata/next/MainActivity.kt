@@ -99,15 +99,6 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             onRestart()
         }.onFailure { backupMessage = it.message ?: "Restore failed" }
     }
-    val receiptSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        val sale = completedSale
-        if (uri != null && sale != null) runCatching {
-            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"))
-            context.contentResolver.openOutputStream(uri)?.use { output -> pdf.inputStream().use { it.copyTo(output) } }
-                ?: error("Could not open the selected PDF destination")
-            backupMessage = "Receipt PDF saved successfully"
-        }.onFailure { backupMessage = it.message ?: "Could not save receipt PDF" }
-    }
     LaunchedEffect(Unit) {
         OfflineSharingBackup.backupFolder(context)?.let { tree -> Thread { runCatching { val db = context.getDatabasePath("easykhata_next_local.db"); if (db.exists()) OfflineSharingBackup.createBackup(context, db).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } } }.start() }
     }
@@ -146,6 +137,15 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val selected = customerRows.firstOrNull { it.id == selectedCustomer }
     val month = remember(refresh) { todayMonth() }
     val report = remember(refresh) { reports.monthly(month) }
+    val receiptSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val sale = completedSale
+        if (uri != null && sale != null) runCatching {
+            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"))
+            context.contentResolver.openOutputStream(uri)?.use { output -> pdf.inputStream().use { it.copyTo(output) } }
+                ?: error("Could not open the selected PDF destination")
+            backupMessage = "Receipt PDF saved successfully"
+        }.onFailure { backupMessage = it.message ?: "Could not save receipt PDF" }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides if (appLanguage == "ur") LayoutDirection.Rtl else LayoutDirection.Ltr) {
     Scaffold(
