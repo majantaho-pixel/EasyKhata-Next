@@ -395,11 +395,13 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
     var mode by remember { mutableStateOf(SaleQuantityMode.WEIGHT_GRAMS) }
     var quantity by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    val cart = remember { mutableStateListOf<SaleLineRequest>() }
     val product = products.firstOrNull { it.id == productId }
-    val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true else runCatching { MoneyParser.rupeesToPaisa(quantity) > 0 }.getOrDefault(false)
+    val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true
+        else runCatching { MoneyParser.rupeesToPaisa(quantity) > 0 }.getOrDefault(false)
     val valid = product != null && validQuantity
     AlertDialog(onDismissRequest = onDismiss, title = { Text("New sale") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp)) {
             ExposedDropdownMenuBox(expanded = customerExpanded, onExpandedChange = { customerExpanded = it }) {
                 OutlinedTextField(
                     value = customers.firstOrNull { it.id == customerId }?.name ?: "Walk-in customer",
@@ -431,21 +433,37 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                 OutlinedTextField(quantity, { quantity = it.filter { ch -> ch.isDigit() || (mode == SaleQuantityMode.AMOUNT_PAISA && ch == '.') } },
                     label = { Text(if (mode == SaleQuantityMode.WEIGHT_GRAMS) "Weight (grams)" else "Amount (Rs)") },
                     keyboardOptions = KeyboardOptions(keyboardType = if (mode == SaleQuantityMode.WEIGHT_GRAMS) KeyboardType.Number else KeyboardType.Decimal),
-                    singleLine = true)
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (product != null && valid) {
                     val grams = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toIntOrNull() ?: 0
                         else runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
                     Text("Approx. weight: $grams g", style = MaterialTheme.typography.bodySmall)
                 }
+                OutlinedButton(onClick = {
+                    val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()
+                        else runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrNull()
+                    if (product != null && qty != null && qty > 0) {
+                        cart.add(SaleLineRequest(product.id, mode, qty))
+                        quantity = ""
+                    }
+                }, enabled = valid, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text("Add item to bill") }
             }
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true)
+            if (cart.isNotEmpty()) {
+                Text("Bill items (${cart.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                cart.forEachIndexed { index, line ->
+                    val p = products.firstOrNull { it.id == line.productId }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${p?.name ?: "Product"} • ${if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) "${line.quantity} g" else money(line.quantity)}",
+                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        IconButton(onClick = { cart.removeAt(index) }) { Icon(Icons.Default.Close, "Remove item") }
+                    }
+                }
+            }
+            OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text("Purchase cost and profit remain private to the business owner.", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = {
-            TextButton(onClick = {
-                val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull() else runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrNull()
-                if (product != null && qty != null && qty > 0) onComplete(customerId, listOf(SaleLineRequest(product.id, mode, qty)), notes)
-            }, enabled = valid && products.isNotEmpty()) { Text("Save sale") }
+            TextButton(onClick = { onComplete(customerId, cart.toList(), notes) }, enabled = cart.isNotEmpty()) { Text("Save sale") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
