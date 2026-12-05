@@ -302,8 +302,8 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         customers = customerRows,
         products = productRows,
         onDismiss = { showSaleDialog = false },
-        onAddProduct = { name, rate ->
-            products.save(null, name, MoneyParser.rupeesToPaisa(rate), 0L)
+        onAddProduct = { name, rate, cost ->
+            products.save(null, name, MoneyParser.rupeesToPaisa(rate), MoneyParser.rupeesToPaisa(cost))
             refresh++
             products.list()
         },
@@ -871,7 +871,7 @@ private fun SaleDialog(
     customers: List<CustomerRecord>,
     products: List<ProductRecord>,
     onDismiss: () -> Unit,
-    onAddProduct: (String, String) -> List<ProductRecord>,
+    onAddProduct: (String, String, String) -> List<ProductRecord>,
     onComplete: (Long?, List<SaleLineRequest>, String, String, String, String, List<PaymentPart>) -> Unit
 ) {
     var stage by remember { mutableIntStateOf(0) }
@@ -883,6 +883,7 @@ private fun SaleDialog(
     var showAddProduct by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newRate by remember { mutableStateOf("") }
+    var newCost by remember { mutableStateOf("") }
     var customerId by remember { mutableStateOf<Long?>(null) }
     var customerMenu by remember { mutableStateOf(false) }
     var payment by remember { mutableStateOf("CASH") }
@@ -1090,17 +1091,18 @@ private fun SaleDialog(
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(newName, { newName = it }, label = { Text("Item name") }, singleLine = true)
                 OutlinedTextField(newRate, { newRate = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Selling rate per kg (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                Text("Purchase cost is private. Set it later in Products.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(newCost, { newCost = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Private purchase cost per kg (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Text("Purchase cost is private and is never printed on the customer receipt.", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = {
-                runCatching { onAddProduct(newName, newRate) }
+                runCatching { onAddProduct(newName, newRate, newCost) }
                     .onSuccess { updated ->
                         catalog.clear(); catalog.addAll(updated)
                         catalog.lastOrNull { it.name.equals(newName.trim(), true) }?.let { selectedProductId = it.id }
-                        newName = ""; newRate = ""; showAddProduct = false; tab = 0
+                        newName = ""; newRate = ""; newCost = ""; showAddProduct = false; tab = 0
                     }
                     .onFailure { error = it.message ?: "Could not add catalogue item" }
-            }, enabled = newName.isNotBlank() && runCatching { MoneyParser.rupeesToPaisa(newRate) > 0 }.getOrDefault(false)) { Text("Add item") } },
+            }, enabled = newName.isNotBlank() && runCatching { MoneyParser.rupeesToPaisa(newRate) > 0 && MoneyParser.rupeesToPaisa(newCost) >= 0 }.getOrDefault(false)) { Text("Add item") } },
             dismissButton = { TextButton(onClick = { showAddProduct = false }) { Text("Cancel") } }
         )
     }
