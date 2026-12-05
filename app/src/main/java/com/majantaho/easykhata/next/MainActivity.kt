@@ -140,7 +140,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val receiptSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val sale = completedSale
         if (uri != null && sale != null) runCatching {
-            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"))
+            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (receiptTab == 0) "SALES RECEIPT" else "INVOICE")
             context.contentResolver.openOutputStream(uri)?.use { output -> pdf.inputStream().use { it.copyTo(output) } }
                 ?: error("Could not open the selected PDF destination")
             backupMessage = "Receipt PDF saved successfully"
@@ -218,7 +218,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
                 Screen.SALES -> SalesScreen(saleRows, onOpen = { sale -> completedSale = sale; completedSaleLines = sales.lines(sale.id); receiptTab = 0; screen = Screen.RECEIPT }, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
-                Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { receiptSaveLauncher.launch("Receipt-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
+                Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { tab -> runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (tab == 0) "SALES RECEIPT" else "INVOICE") }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { tab -> receiptSaveLauncher.launch("${if (tab == 0) "Receipt" else "Invoice"}-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
                 Screen.TOOLS -> BusinessToolsMenu(appLanguage, onCashbook = { screen = Screen.CASHBOOK }, onPurchases = { screen = Screen.PURCHASES }, onReminders = { screen = Screen.REMINDERS }, onRecycle = { screen = Screen.RECYCLE })
@@ -769,8 +769,8 @@ private fun ReceiptPreviewScreen(
     businessName: String,
     selectedTab: Int,
     onTabChange: (Int) -> Unit,
-    onWhatsApp: () -> Unit,
-    onPdfDownload: () -> Unit,
+    onWhatsApp: (Int) -> Unit,
+    onPdfDownload: (Int) -> Unit,
     onDone: () -> Unit
 ) {
     val subtotal = lines.sumOf { it.totalPaisa }
@@ -825,14 +825,14 @@ private fun ReceiptPreviewScreen(
                 }
             }
         }
-        Button(onClick = onWhatsApp, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366))) {
+        Button(onClick = { onWhatsApp(selectedTab) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366))) {
             Icon(Icons.Default.Share, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("WhatsApp par share karein")
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onPdfDownload, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = { onPdfDownload(selectedTab) }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.Download, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("PDF download")
