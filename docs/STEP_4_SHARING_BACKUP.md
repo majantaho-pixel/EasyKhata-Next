@@ -5,7 +5,7 @@
 - These are dated snapshots, not live URLs. A live cross-device customer ledger would require an online server, which this project explicitly excludes.
 - SAF folder selection with persisted URI permission. Backup archives are stored in the selected folder's Backups subfolder.
 - ZIP archive includes the SQLite database and versioned manifest with SHA-256 digest. Up to eight generations are retained.
-- Restore checks archive format and checksum before replacing the database. A pre-restore copy is retained beside the database; if an external backup folder is authorized, a safety archive is written there first.
+- Restore checks archive format, checksum, and SQLite integrity before replacing the database. A pre-restore copy is retained beside the database; if an external backup folder is authorized, a safety archive is written there first.
 - Manual backup/restore controls are in Settings. Automatic backup is attempted at app launch and when the app moves to the background while folder access is valid.
 - No server, network API, or INTERNET permission is added.
 
