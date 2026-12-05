@@ -113,7 +113,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 actions = {
                     if (screen == Screen.CUSTOMERS && selectedCustomer == null)
                         IconButton(onClick = { showCustomerDialog = true }) { Icon(Icons.Default.PersonAdd, "Add customer") }
-                    if (screen == Screen.PRODUCTS)
+                    if (screen == Screen.PRODUCTS && ownerUnlocked)
                         IconButton(onClick = { editingProduct = null; showProductDialog = true }) { Icon(Icons.Default.Add, "Add product") }
                     if (screen == Screen.SALES)
                         IconButton(onClick = { showSaleDialog = true }) { Icon(Icons.Default.AddShoppingCart, "New sale") }
@@ -146,7 +146,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             when {
                 selectedCustomer != null -> FloatingActionButton(onClick = { showLedgerDialog = true }) { Icon(Icons.Default.Add, "Add ledger entry") }
                 screen == Screen.CUSTOMERS -> FloatingActionButton(onClick = { showCustomerDialog = true }) { Icon(Icons.Default.PersonAdd, "Add customer") }
-                screen == Screen.PRODUCTS -> FloatingActionButton(onClick = { editingProduct = null; showProductDialog = true }) { Icon(Icons.Default.Add, "Add product") }
+                screen == Screen.PRODUCTS && ownerUnlocked -> FloatingActionButton(onClick = { editingProduct = null; showProductDialog = true }) { Icon(Icons.Default.Add, "Add product") }
                 screen == Screen.SALES -> FloatingActionButton(onClick = { showSaleDialog = true }) { Icon(Icons.Default.AddShoppingCart, "New sale") }
             }
         }
@@ -190,7 +190,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             }.onFailure { message = it.message ?: "Could not save entry" }
         }
     )
-    if (showProductDialog) ProductDialog(
+    if (showProductDialog && ownerUnlocked) ProductDialog(
         existing = editingProduct,
         onDismiss = { showProductDialog = false },
         onSave = { name, rate, cost ->
