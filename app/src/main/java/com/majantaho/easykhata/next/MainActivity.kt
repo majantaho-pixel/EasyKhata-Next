@@ -194,9 +194,11 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         customers = customerRows,
         products = productRows,
         onDismiss = { showSaleDialog = false },
-        onComplete = { customerId, lines, notes ->
+        onComplete = { customerId, lines, notes, discountText, paidText, method ->
             runCatching {
-                val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes))
+                val discount = if (discountText.isBlank()) 0L else MoneyParser.rupeesToPaisa(discountText)
+                val paid = if (paidText.isBlank()) 0L else MoneyParser.rupeesToPaisa(paidText)
+                val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes, discountPaisa = discount, paidPaisa = paid, paymentMethod = method))
                 refresh++; showSaleDialog = false
                 message = "Sale saved. Receipt: ${result.sale.receiptNo} • ${money(result.amountPaisa)}"
             }.onFailure { message = it.message ?: "Could not complete sale" }
@@ -420,7 +422,7 @@ private fun ProductDialog(existing: ProductRecord?, onDismiss: () -> Unit, onSav
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String) -> Unit) {
+private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String, String, String, String) -> Unit) {
     var customerId by remember { mutableStateOf<Long?>(null) }
     var customerExpanded by remember { mutableStateOf(false) }
     var productId by remember { mutableStateOf(products.firstOrNull()?.id) }
@@ -428,6 +430,9 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
     var mode by remember { mutableStateOf(SaleQuantityMode.WEIGHT_GRAMS) }
     var quantity by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var discountText by remember { mutableStateOf("") }
+    var paidText by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf("CASH") }
     val cart = remember { mutableStateListOf<SaleLineRequest>() }
     val product = products.firstOrNull { it.id == productId }
     val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true
@@ -492,11 +497,19 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                     }
                 }
             }
+            OutlinedTextField(discountText, { discountText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Discount (Rs, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(paidText, { paidText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Amount received now (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Payment method", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("CASH", "BANK", "EASYPAISA", "JAZZCASH").forEach { method ->
+                    FilterChip(selected = paymentMethod == method, onClick = { paymentMethod = method }, label = { Text(method) })
+                }
+            }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Purchase cost and profit remain private to the business owner.", style = MaterialTheme.typography.bodySmall)
+            Text("Unpaid amount is added to the selected customer's balance. Purchase cost and profit remain private.", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = {
-            TextButton(onClick = { onComplete(customerId, cart.toList(), notes) }, enabled = cart.isNotEmpty()) { Text("Save sale") }
+            TextButton(onClick = { onComplete(customerId, cart.toList(), notes, discountText, paidText, paymentMethod) }, enabled = cart.isNotEmpty() && (discountText.isBlank() || discountText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (paidText.isBlank() || paidText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true)) { Text("Save sale") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

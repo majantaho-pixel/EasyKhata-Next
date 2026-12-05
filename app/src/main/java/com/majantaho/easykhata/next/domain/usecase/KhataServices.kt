@@ -48,7 +48,10 @@ data class SaleRequest(
     val customerId: Long?,
     val walkInCustomerName: String = "Walk-in customer",
     val lines: List<SaleLineRequest>,
-    val notes: String = ""
+    val notes: String = "",
+    val discountPaisa: Long = 0,
+    val paidPaisa: Long = 0,
+    val paymentMethod: String = "CASH"
 )
 data class SaleResult(val sale: SaleRecord, val lines: List<SaleLineRecord>, val amountPaisa: Long)
 
@@ -79,7 +82,7 @@ class SalesService(private val repository: KhataRepository) {
                 ?: throw IllegalArgumentException("Selected customer does not exist")
         }
         val name = customer?.name ?: request.walkInCustomerName.ifBlank { "Walk-in customer" }
-        val sale = repository.createSale(request.customerId, name, saleLines, request.notes.trim())
+        val sale = repository.createSale(request.customerId, name, saleLines, request.notes.trim(), request.discountPaisa, request.paidPaisa, request.paymentMethod)
         return SaleResult(sale, repository.saleLines(sale.id), sale.totalPaisa)
     }
 

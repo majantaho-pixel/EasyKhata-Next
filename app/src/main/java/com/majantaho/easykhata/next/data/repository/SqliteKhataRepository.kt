@@ -14,8 +14,8 @@ class SqliteKhataRepository(private val database: KhataDatabase) : KhataReposito
     override fun addLedger(customerId: Long, title: String, amountPaisa: Long, type: String) =
         database.addLedger(customerId, title, amountPaisa, type)
     override fun ledger(customerId: Long) = database.ledger(customerId)
-    override fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String) =
-        database.createSale(customerId, customerName, lines, notes)
+    override fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long, paidPaisa: Long, paymentMethod: String) =
+        database.createSale(customerId, customerName, lines, notes, discountPaisa, paidPaisa, paymentMethod)
     override fun sales() = database.sales()
     override fun saleLines(saleId: Long) = database.saleLines(saleId)
     override fun addReturn(saleItemId: Long, grams: Int, reason: String) = database.addReturn(saleItemId, grams, reason)

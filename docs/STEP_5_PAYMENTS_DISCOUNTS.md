@@ -1,0 +1,16 @@
+# Step 5 — Payments, discounts, and customer balances
+
+- Sales support an optional fixed-amount discount in PKR.
+- Checkout records the amount received and payment method: cash, bank, Easypaisa, or JazzCash.
+- Partial payments are supported. The unpaid remainder is posted to the selected customer's balance.
+- Fully paid sales do not create an outstanding-sale ledger entry; received payments are recorded separately.
+- Payment and discount values are stored with each sale.
+- Database schema version 2 explicitly migrates version 1. Existing records receive zero discount, zero paid amount, and CASH as the legacy default.
+- Discount must be less than subtotal; paid amount cannot exceed the discounted total.
+- Purchase cost and profit remain excluded from customer-facing statements.
+
+## Remaining work
+- Split tender (multiple methods per sale), later settlement of an existing balance, and payment reversals are not included.
+- Sales return entry UI remains pending; the database/service return operation already exists.
+- Receipt PDF must still display the discount and payment breakdown.
+- Source has not yet been compiled or tested on a device. GitHub Actions remains untriggered until all implementation steps are complete.
