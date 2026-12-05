@@ -66,3 +66,64 @@ The presence of a module name does not by itself prove its exact user-facing beh
 
 ### Critical dependency: remote services
 The package includes authentication, network, synchronization, wallet, and account-related code. Some behaviour may depend on the original vendor's remote APIs or account entitlements. A local APK cannot reproduce those remote services. Any such workflow must be marked as server-dependent until a lawful, documented API or a user-owned backend is available; credentials, private endpoints, and secrets will not be guessed or embedded.
+
+
+---
+
+# User-confirmed business requirements — baseline and planned extension
+
+These requirements are binding. Do not implement optional enhancements until the original app baseline has been reconstructed and compared.
+
+## A. Existing Easy Khata parity first
+- Reproduce the original app's existing features, workflows, calculations, functions, and observable data behaviour as completely as evidence permits.
+- Do not remove, replace, or redesign a working original feature without the user's approval.
+- The first practical APK is for parity testing; new business features are discussed/implemented after the baseline is reviewed.
+- GitHub Actions is the required APK build and delivery route.
+- Easy Khata Next must install alongside the original app using a distinct application ID: `com.majantaho.easykhata.next`.
+
+## B. Purchase cost and monthly profit (new feature, after baseline)
+- Each sale item/product must have a configured selling price and a separately recorded purchase cost.
+- Purchase cost must remain private to the business owner and must never appear on customer receipts, invoices, or customer-facing sale views.
+- Provide a separate, access-controlled menu/report for purchase costs and profitability.
+- Calculate monthly sold quantity/value and profit from completed sales.
+- Profit basis: selling revenue minus the product's purchase cost only. Do not silently include packing, transport, or other operating expenses in this product-profit figure.
+- Returns must be recorded against the original sale/item and reduce net sales and the corresponding profit. Avoid treating a return as a new sale or counting it twice.
+- Reports must distinguish gross sales, returns, net sales, cost of goods for net sold quantities, and net product profit so the calculation is auditable.
+
+## C. Customer receipt ledger (new feature, after baseline)
+- Every generated receipt must be saved and associated with the relevant customer account.
+- The receipt must be visible in that customer's account/ledger details alongside the account's existing history.
+- Customer ledger entries and receipt records must remain linked; editing, voiding, or returning a sale must preserve an auditable relationship rather than creating orphaned receipts.
+
+## D. Flexible price-based and weight-based sale entry (new feature, after baseline)
+- The product has a configured rate/selling price (normally a price per kg or another explicitly configured base unit).
+- The sale-entry UI must support two equivalent entry modes for the same item:
+  1. Customer enters a money amount (e.g. Rs 100); calculate the corresponding weight automatically.
+  2. Customer enters a weight (e.g. 250 g); calculate the corresponding price automatically.
+- Show the calculated counterpart before adding the line to the receipt.
+- Add the resulting item, quantity/weight, unit rate, and line total to the receipt.
+- Use exact decimal/rounding rules consistently; do not silently round weight or price in a way that changes the charged amount.
+- The same item can be entered repeatedly using either mode within one sale.
+
+## E. Video walkthrough evidence reviewed
+The uploaded screen recording is approximately 5 minutes 5 seconds, 720×1612 portrait video. Sampled screens visibly show:
+- Existing Easy Khata home/app entry and customer list.
+- Add-customer flow with name and phone number fields.
+- Profile/settings area with business information, app settings, deleted items, share/rate options, and WhatsApp help.
+- A customer ledger with transaction rows and visible `Mainay Diye` / `Mainay Liye` actions.
+- Customer sharing flow including WhatsApp Business.
+- Sales flow with `Sale darj karein`, item selection, `Add karein`, and a cart/summary.
+- Payment choices including `Naqd` and `Udhar`, discount, customer selection, and notes.
+- Receipt/invoice presentation and PDF/WhatsApp sharing actions.
+- A post-sale account/ledger screen showing the sale amount and receipt-related detail.
+
+This is only a sampled visual inventory, not a claim that every screen or edge case in the recording has been exhaustively documented. Continue frame-by-frame inspection and request further walkthroughs for screens not covered.
+
+## F. Acceptance tests for the new business features
+1. Create an item with a selling rate and a private purchase cost; confirm purchase cost is absent from every customer-facing receipt and invoice.
+2. Enter Rs 100 for a product priced per kg; verify calculated weight and line total.
+3. Enter a specified weight for the same product; verify calculated price and line total.
+4. Generate a receipt; confirm it is stored in the correct customer's ledger and opens from that customer's account.
+5. Return part or all of a sale; confirm returned quantity/value is excluded from net sales and profit, and the receipt/ledger history remains traceable.
+6. Run a monthly report; reconcile gross sales, returns, net sales, product cost, and product profit against the underlying sale lines.
+7. Verify that customer-facing exports and shares never disclose purchase cost or profit.
