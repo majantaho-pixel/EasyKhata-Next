@@ -1045,9 +1045,9 @@ private fun SaleDialog(
                                 }
                             }
                         }
-                        if (payment == "UDHAAR") item {
+                        if (payment == "UDHAAR" || (payment == "CASH" && paidPaisa in 0 until total)) item {
                             ExposedDropdownMenuBox(customerMenu, { customerMenu = !customerMenu }) {
-                                OutlinedTextField(customers.firstOrNull { it.id == customerId }?.let { it.name + " · " + it.phone } ?: "Customer select karein", {}, readOnly = true, label = { Text("CUSTOMER") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                                OutlinedTextField(customers.firstOrNull { it.id == customerId }?.let { it.name + " · " + it.phone } ?: "Customer select karein", {}, readOnly = true, label = { Text(if (payment == "UDHAAR") "CUSTOMER" else "CUSTOMER FOR REMAINING BALANCE") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
                                 ExposedDropdownMenu(customerMenu, { customerMenu = false }) {
                                     customers.forEach { c -> DropdownMenuItem(text = { Column { Text(c.name); Text(c.phone, style = MaterialTheme.typography.bodySmall) } }, onClick = { customerId = c.id; customerMenu = false }) }
                                 }
@@ -1074,13 +1074,14 @@ private fun SaleDialog(
                                 discountPaisa < 0 || discountPaisa > subtotal -> "Discount cannot exceed subtotal."
                                 payment == "UDHAAR" && customerId == null -> "Select a customer for Udhaar."
                                 payment == "CASH" && (paidPaisa < 0 || paidPaisa > total) -> "Received amount cannot exceed total."
+                                payment == "CASH" && paidPaisa < total && customerId == null -> "Select a customer to record the remaining balance."
                                 else -> null
                             }
                             if (problem != null) error = problem else {
                                 val parts = if (payment == "CASH" && paidPaisa > 0) listOf(PaymentPart(paidPaisa, "CASH")) else emptyList()
                                 onComplete(customerId, cart.toList(), note, discount, if (payment == "CASH") paid.ifBlank { (total / 100.0).toString() } else "0", payment, parts)
                             }
-                        }, enabled = cart.isNotEmpty() && discountPaisa in 0..subtotal && (payment != "UDHAAR" || customerId != null) && (payment != "CASH" || paidPaisa in 0..total)) { Text("Sale confirm karein ✓") }
+                        }, enabled = cart.isNotEmpty() && discountPaisa in 0..subtotal && (payment != "UDHAAR" || customerId != null) && (payment != "CASH" || (paidPaisa in 0..total && (paidPaisa == total || customerId != null)))) { Text("Sale confirm karein ✓") }
                     }
                 }
             }
