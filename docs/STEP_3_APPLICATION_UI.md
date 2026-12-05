@@ -13,7 +13,7 @@ This step replaces the initial customer-only screen with a Compose application s
 - Local business settings.
 
 ## Current limitations (not represented as completed features)
-- The sale dialog currently adds one product line per sale; a multi-item cart is still required.
+- Sale entry supports a multi-item cart, but each line is added separately and there is not yet an editable receipt-detail screen.
 - Payment-method allocation, partial payments, discount handling, editable receipt detail, PDF generation, WhatsApp sharing, return-entry UI, backup/restore UI, language/RTL controls, app lock, and advanced legacy parity remain for subsequent steps.
 - The monthly report is the current month only; a month selector is still required.
 - UI source has not yet been compiled or exercised on a device. GitHub Actions must remain untriggered until the complete app implementation is ready, per project instruction.
