@@ -38,6 +38,29 @@ private enum class Screen(val label: String) {
     HOME("Overview"), CUSTOMERS("Customers"), PRODUCTS("Products"),
     SALES("Sales"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings"), TOOLS("Tools"), CASHBOOK("Cashbook"), PURCHASES("Purchases"), REMINDERS("Reminders"), RECYCLE("Recycle bin")
 }
+
+private fun ownerScreens(): Set<Screen> = setOf(
+    Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS, Screen.TOOLS,
+    Screen.CASHBOOK, Screen.PURCHASES, Screen.REMINDERS, Screen.RECYCLE
+)
+
+private fun screenLabel(screen: Screen, language: String): String {
+    if (language != "ur") return screen.label
+    return when (screen) {
+        Screen.HOME -> "جائزہ"
+        Screen.CUSTOMERS -> "گاہک"
+        Screen.PRODUCTS -> "مصنوعات"
+        Screen.SALES -> "فروخت"
+        Screen.RETURNS -> "واپسی"
+        Screen.REPORTS -> "رپورٹس"
+        Screen.SETTINGS -> "ترتیبات"
+        Screen.TOOLS -> "کاروباری ٹولز"
+        Screen.CASHBOOK -> "کیش بک"
+        Screen.PURCHASES -> "خریداری"
+        Screen.REMINDERS -> "یاددہانیاں"
+        Screen.RECYCLE -> "ری سائیکل بن"
+    }
+}
 private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
 private fun money(paisa: Long): String = "Rs " + String.format(Locale.US, "%,.2f", paisa / 100.0)
 private fun todayMonth(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
@@ -192,7 +215,18 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     }
 
     if (showCashbookDialog) CashbookDialog(onDismiss = { showCashbookDialog = false }, onSave = { type,title,category,amount,method -> runCatching { businessTools.addCashbook(type,title,category,MoneyParser.rupeesToPaisa(amount),method); refresh++; showCashbookDialog=false }.onFailure { message=it.message } })
-    if (showPurchaseDialog) PurchaseDialog(onDismiss = { showPurchaseDialog=false }, onSave = { supplier,name,grams,total,paid,method,notes -> runCatching { businessTools.addPurchase(supplier,name,grams,total,paid,method,notes); refresh++; showPurchaseDialog=false }.onFailure { message=it.message } })
+    if (showPurchaseDialog) PurchaseDialog(onDismiss = { showPurchaseDialog=false }, onSave = { supplier,name,grams,total,paid,method,notes ->
+        runCatching {
+            businessTools.addPurchase(
+                supplier, name, grams,
+                MoneyParser.rupeesToPaisa(total),
+                MoneyParser.rupeesToPaisa(paid),
+                method, notes
+            )
+            refresh++
+            showPurchaseDialog = false
+        }.onFailure { message = it.message ?: "Could not save purchase" }
+    })
     if (showReminderDialog) ReminderDialog(customerRows, onDismiss = { showReminderDialog=false }, onSave = { customerId,title,due,notes -> runCatching { businessTools.addReminder(customerId,title,due,notes); refresh++; showReminderDialog=false }.onFailure { message=it.message } })
 
     if (showChangePin) ChangeOwnerPinDialog(ownerSecurity, onDismiss = { showChangePin = false }, onChanged = { showChangePin = false; message = "Owner PIN changed successfully" })
@@ -536,6 +570,7 @@ private fun PurchaseDialog(onDismiss: () -> Unit, onSave: (String,String,Int,Str
     }},confirmButton={TextButton(onClick={onSave(supplier,product,grams.toInt(),total,paid.ifBlank{ "0" },method,notes)},enabled=product.isNotBlank()&&grams.toIntOrNull()?.let{it>0}==true&&runCatching{MoneyParser.rupeesToPaisa(total)>0&&MoneyParser.rupeesToPaisa(paid.ifBlank{"0"})<=MoneyParser.rupeesToPaisa(total)}.getOrDefault(false)){Text("Save purchase")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderDialog(customers: List<CustomerRecord>, onDismiss: () -> Unit, onSave: (Long?,String,String,String) -> Unit) {
     var customerId by remember{mutableStateOf<Long?>(null)}; var expanded by remember{mutableStateOf(false)}; var title by remember{mutableStateOf("")}; var due by remember{mutableStateOf("")}; var notes by remember{mutableStateOf("")}
