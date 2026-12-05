@@ -26,6 +26,7 @@ import com.majantaho.easykhata.next.data.*
 import com.majantaho.easykhata.next.data.repository.SqliteKhataRepository
 import com.majantaho.easykhata.next.domain.repository.KhataRepository
 import com.majantaho.easykhata.next.domain.usecase.*
+import com.majantaho.easykhata.next.security.OwnerSecurity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +81,8 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val sales = remember(repository) { SalesService(repository) }
     val reports = remember(repository) { ReportService(repository) }
     val settings = remember(repository) { SettingsService(repository) }
+    val ownerSecurity = remember(settings) { OwnerSecurity(settings) }
+    var ownerUnlocked by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var selectedCustomer by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -88,6 +91,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     var editingProduct by remember { mutableStateOf<ProductRecord?>(null) }
     var showProductDialog by remember { mutableStateOf(false) }
     var showSaleDialog by remember { mutableStateOf(false) }
+    var showChangePin by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
     val customerRows = remember(refresh) { customers.list() }
@@ -121,7 +125,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.RETURNS, Screen.REPORTS, Screen.SETTINGS).forEach { item ->
                     NavigationBarItem(
                         selected = screen == item && selectedCustomer == null,
-                        onClick = { screen = item; selectedCustomer = null },
+                        onClick = { if (screen in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS) && item !in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS)) ownerUnlocked = false; screen = item; selectedCustomer = null },
                         icon = {
                             Icon(when (item) {
                                 Screen.HOME -> Icons.Default.Dashboard
@@ -148,7 +152,9 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (selectedCustomer != null && selected != null) {
+            if (screen in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS) && !ownerUnlocked) {
+                OwnerAccessScreen(ownerSecurity, onUnlocked = { ownerUnlocked = true }, onCancel = { screen = Screen.HOME })
+            } else if (selectedCustomer != null && selected != null) {
                 CustomerAccount(selected, ledger.history(selected.id), onAdd = { showLedgerDialog = true }, onShare = { runCatching { OfflineSharingBackup.createCustomerStatement(context, selected, ledger.history(selected.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share customer statement") }.onFailure { backupMessage = it.message } })
             } else when (screen) {
                 Screen.HOME -> OverviewScreen(customerRows.size, productRows.size, saleRows.size, report, onCustomers = { screen = Screen.CUSTOMERS }, onSale = { showSaleDialog = true })
@@ -159,10 +165,12 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
-                Screen.SETTINGS -> SettingsScreen(settings, onChooseFolder = { folderPicker.launch(null) }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
+                Screen.SETTINGS -> SettingsScreen(settings, onChooseFolder = { folderPicker.launch(null) }, onChangePin = { showChangePin = true }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
             }
         }
     }
+
+    if (showChangePin) ChangeOwnerPinDialog(ownerSecurity, onDismiss = { showChangePin = false }, onChanged = { showChangePin = false; message = "Owner PIN changed successfully" })
 
     if (showCustomerDialog) CustomerDialog(
         onDismiss = { showCustomerDialog = false },
@@ -327,10 +335,10 @@ private fun SalesScreen(rows: List<SaleRecord>, onShare: (SaleRecord) -> Unit) {
 @Composable
 private fun ReportsScreen(report: MonthlyReport, month: String) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Monthly business report", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+        item { Text("Owner business report", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
         item { Text("Reporting period: $month") }
         item { ReportMetrics(report) }
-        item { Text("Private purchase-cost and profit figures are withheld until owner-only access protection is implemented.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("Profit is calculated as net sales minus net product cost. Operating expenses are not included.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 @Composable
@@ -341,6 +349,12 @@ private fun ReportMetrics(r: MonthlyReport) {
             Metric("Returns", -r.returnsPaisa)
             HorizontalDivider()
             Metric("Net sales", r.netSalesPaisa, true)
+            HorizontalDivider()
+            Metric("Gross product cost", r.grossCostPaisa)
+            Metric("Returned product cost", -r.returnedCostPaisa)
+            Metric("Net product cost", r.netCostPaisa)
+            HorizontalDivider()
+            Metric("Net product profit", r.profitPaisa, true)
         }
     }
 }
@@ -352,11 +366,12 @@ private fun Metric(label: String, value: Long, strong: Boolean = false) {
     }
 }
 @Composable
-private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
+private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit, onChangePin: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
     var businessName by remember { mutableStateOf(settings.get("business_name", "My Business")) }
     var currency by remember { mutableStateOf(settings.get("currency", "PKR")) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Owner settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        OutlinedButton(onClick = onChangePin, modifier = Modifier.fillMaxWidth()) { Text("Change owner PIN") }
         OutlinedTextField(businessName, { businessName = it }, label = { Text("Business name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(currency, { currency = it }, label = { Text("Currency code") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text("Save settings") }
@@ -370,6 +385,53 @@ private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit
         Text("Automatic backup is attempted on app launch and when the app moves to the background, if folder access remains available.", style = MaterialTheme.typography.bodySmall)
     }
 }
+@Composable
+private fun OwnerAccessScreen(security: OwnerSecurity, onUnlocked: () -> Unit, onCancel: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val configured = security.isConfigured()
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.Lock, null, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(if (configured) "Owner verification" else "Create owner PIN", style = MaterialTheme.typography.headlineSmall)
+        Text(if (configured) "Enter your owner PIN to access products, private costs, reports and settings." else "Set a 6–12 digit PIN. It protects owner-only screens on this device.", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, label = { Text(if (configured) "Owner PIN" else "New PIN") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+        if (!configured) OutlinedTextField(confirm, { confirm = it.filter(Char::isDigit).take(12) }, label = { Text("Confirm PIN") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(onClick = {
+            runCatching {
+                if (configured) {
+                    if (!security.verifyPin(pin)) error = if (security.remainingLockSeconds() > 0) "Too many attempts. Wait ${security.remainingLockSeconds()} seconds." else "Incorrect PIN"
+                    else onUnlocked()
+                } else {
+                    security.setInitialPin(pin, confirm)
+                    onUnlocked()
+                }
+            }.onFailure { error = it.message ?: "Verification failed" }
+        }, enabled = pin.length >= 6 && (configured || confirm.length >= 6), modifier = Modifier.fillMaxWidth()) { Text(if (configured) "Unlock owner area" else "Create PIN and continue") }
+        TextButton(onClick = onCancel) { Text("Back to overview") }
+    }
+}
+
+@Composable
+private fun ChangeOwnerPinDialog(security: OwnerSecurity, onDismiss: () -> Unit, onChanged: () -> Unit) {
+    var current by remember { mutableStateOf("") }
+    var next by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Change owner PIN") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(current, { current = it.filter(Char::isDigit).take(12) }, label = { Text("Current PIN") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+            OutlinedTextField(next, { next = it.filter(Char::isDigit).take(12) }, label = { Text("New PIN (6–12 digits)") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+            OutlinedTextField(confirm, { confirm = it.filter(Char::isDigit).take(12) }, label = { Text("Confirm new PIN") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(onClick = { runCatching { security.changePin(current, next, confirm); onChanged() }.onFailure { error = it.message ?: "Could not change PIN" } }, enabled = current.length >= 6 && next.length >= 6 && confirm.length >= 6) { Text("Update PIN") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
 @Composable
 private fun EmptyState(title: String, description: String) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
