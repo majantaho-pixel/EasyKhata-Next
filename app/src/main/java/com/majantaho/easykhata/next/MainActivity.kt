@@ -140,7 +140,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val receiptSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val sale = completedSale
         if (uri != null && sale != null) runCatching {
-            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (receiptTab == 0) "SALES RECEIPT" else "INVOICE")
+            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (receiptTab == 0) "SALES RECEIPT" else "INVOICE", settings.get("business_phone", ""))
             context.contentResolver.openOutputStream(uri)?.use { output -> pdf.inputStream().use { it.copyTo(output) } }
                 ?: error("Could not open the selected PDF destination")
             backupMessage = "Receipt PDF saved successfully"
@@ -218,7 +218,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
                 Screen.SALES -> SalesScreen(saleRows, onOpen = { sale -> completedSale = sale; completedSaleLines = sales.lines(sale.id); receiptTab = 0; screen = Screen.RECEIPT }, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
-                Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { tab -> runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (tab == 0) "SALES RECEIPT" else "INVOICE") }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { tab -> receiptSaveLauncher.launch("${if (tab == 0) "Receipt" else "Invoice"}-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
+                Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), settings.get("business_phone", ""), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { tab -> runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"), if (tab == 0) "SALES RECEIPT" else "INVOICE") }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { tab -> receiptSaveLauncher.launch("${if (tab == 0) "Receipt" else "Invoice"}-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
                 Screen.TOOLS -> BusinessToolsMenu(appLanguage, onCashbook = { screen = Screen.CASHBOOK }, onPurchases = { screen = Screen.PURCHASES }, onReminders = { screen = Screen.REMINDERS }, onRecycle = { screen = Screen.RECYCLE })
@@ -614,6 +614,7 @@ private fun ReminderDialog(customers: List<CustomerRecord>, onDismiss: () -> Uni
 @Composable
 private fun SettingsScreen(settings: SettingsService, language: String, onLanguageChange: (String) -> Unit, onChooseFolder: () -> Unit, onChangePin: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
     var businessName by remember { mutableStateOf(settings.get("business_name", "My Business")) }
+    var businessPhone by remember { mutableStateOf(settings.get("business_phone", "")) }
     var currency by remember { mutableStateOf(settings.get("currency", "PKR")) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (language=="ur") "مالک کی ترتیبات" else "Owner settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -624,8 +625,9 @@ private fun SettingsScreen(settings: SettingsService, language: String, onLangua
         }
         OutlinedButton(onClick = onChangePin, modifier = Modifier.fillMaxWidth()) { Text(if(language=="ur") "مالک کا پن تبدیل کریں" else "Change owner PIN") }
         OutlinedTextField(businessName, { businessName = it }, label = { Text(if(language=="ur") "کاروبار کا نام" else "Business name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(businessPhone, { businessPhone = it }, label = { Text(if(language=="ur") "کاروباری فون نمبر" else "Business phone number") }, modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
         OutlinedTextField(currency, { currency = it }, label = { Text(if(language=="ur") "کرنسی کوڈ" else "Currency code") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text(if(language=="ur") "ترتیبات محفوظ کریں" else "Save settings") }
+        Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("business_phone", businessPhone.trim()); settings.put("currency", currency.trim()) }) { Text(if(language=="ur") "ترتیبات محفوظ کریں" else "Save settings") }
         HorizontalDivider()
         Text(if(language=="ur") "محفوظ مقام: فون کا مقامی ڈیٹا بیس" else "Storage: local device database", fontWeight = FontWeight.SemiBold)
         Text(if(language=="ur") "آف لائن بیک اپ فولڈر" else "Offline backup folder", fontWeight = FontWeight.SemiBold)
@@ -767,6 +769,7 @@ private fun ReceiptPreviewScreen(
     sale: SaleRecord,
     lines: List<SaleLineRecord>,
     businessName: String,
+    businessPhone: String,
     selectedTab: Int,
     onTabChange: (Int) -> Unit,
     onWhatsApp: (Int) -> Unit,
@@ -785,6 +788,7 @@ private fun ReceiptPreviewScreen(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(businessName.ifBlank { "Easy Khata" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+                        if (businessPhone.isNotBlank()) Text(businessPhone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(if (selectedTab == 0) "RECEIPT" else "INVOICE", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -813,7 +817,7 @@ private fun ReceiptPreviewScreen(
                             }
                         }
                         HorizontalDivider()
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(money(subtotal)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Jama raqam"); Text(money(subtotal)) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Discount"); Text(money(sale.discountPaisa)) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("TOTAL", fontWeight = FontWeight.Bold)
@@ -821,6 +825,8 @@ private fun ReceiptPreviewScreen(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Received"); Text(money(sale.paidPaisa)) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance Due"); Text(money(due), fontWeight = FontWeight.SemiBold) }
+                        Text("Khareedari ka shukriya", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Powered by EasyKhata", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
