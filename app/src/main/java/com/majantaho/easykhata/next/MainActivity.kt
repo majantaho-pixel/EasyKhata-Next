@@ -217,7 +217,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 Screen.PRODUCTS -> ProductsScreen(productRows, onEdit = { editingProduct = it; showProductDialog = true }, onArchive = {
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
-                Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
+                Screen.SALES -> SalesScreen(saleRows, onOpen = { sale -> completedSale = sale; completedSaleLines = sales.lines(sale.id); receiptTab = 0; screen = Screen.RECEIPT }, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
                 Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { receiptSaveLauncher.launch("Receipt-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
@@ -429,11 +429,12 @@ private fun ProductsScreen(rows: List<ProductRecord>, onEdit: (ProductRecord) ->
     }
 }
 @Composable
-private fun SalesScreen(rows: List<SaleRecord>, onShare: (SaleRecord) -> Unit) {
+private fun SalesScreen(rows: List<SaleRecord>, onOpen: (SaleRecord) -> Unit, onShare: (SaleRecord) -> Unit) {
     if (rows.isEmpty()) EmptyState("No sales yet", "Create a sale to generate a receipt and update the customer's account.")
     else LazyColumn {
         items(rows, key = { it.id }) { s ->
             ListItem(
+                modifier = Modifier.clickable { onOpen(s) },
                 headlineContent = { Text(s.receiptNo, fontWeight = FontWeight.Medium) },
                 supportingContent = { Text("${s.customerName} • ${s.createdAt}\nDiscount: ${money(s.discountPaisa)} • Received: ${money(s.paidPaisa)} • ${s.paymentMethod} • Due: ${money(s.totalPaisa - s.paidPaisa)}") },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold); IconButton(onClick = { onShare(s) }) { Icon(Icons.Default.Share, "Share receipt PDF") } } }
