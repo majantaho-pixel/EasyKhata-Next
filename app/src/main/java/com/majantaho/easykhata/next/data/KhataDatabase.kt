@@ -37,7 +37,8 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
     // This is a new, pre-release local database. A distinct filename prevents
     // collisions with the earlier scaffold schema; future changes must use explicit migrations.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // No released schema exists yet. Never destructively recreate user data here.
+        // Fail closed: never advance a schema version without an explicit migration.
+        throw IllegalStateException("Missing database migration from $oldVersion to $newVersion")
     }
 
     private fun now(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
