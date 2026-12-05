@@ -1,7 +1,7 @@
 # Step 9 — Source Audit, Build and Release Verification
 
 ## Current status
-**In progress.** This document records checks actually performed; it is not a release approval.
+**CI verification passed; physical-device acceptance remains pending.** This document records checks actually performed; it is not a production release approval.
 
 ## Repository/source audit observations
 - Android project uses Kotlin, Jetpack Compose, Android Gradle Plugin 8.7.3, Kotlin 2.0.21, JDK 17, compile SDK 35 and min SDK 23.
@@ -13,17 +13,19 @@
 - A source-level review is not a substitute for Kotlin compilation or Android runtime validation.
 
 ## Automated checks added
-- `MoneyParserTest`: integer-paisa conversion, exact paisa handling, HALF_UP rounding, negative amount rejection and paisa-to-rupees formatting.
+- `MoneyParserTest`: 8 unit tests covering integer-paisa conversion, whitespace, exact paisa handling, HALF_UP rounding, negative amount rejection, malformed/empty input, overflow and paisa-to-rupees formatting.
 - CI executes `testDebugUnitTest` before `assembleDebug`.
 - CI checks that the APK exists and is non-empty before uploading it.
 
-## Required verification after CI run
-1. Confirm workflow reaches green status on the exact commit.
-2. Inspect build/test logs and resolve every failure; do not bypass failing tests.
-3. Confirm the uploaded artifact contains `app-debug.apk` and record its size/hash.
-4. Install on a physical Android device and validate launch, database creation, customer CRUD, product CRUD, amount/weight sales, discounts, split payments, balance settlement, payment reversal, returns, owner PIN, monthly profit, PDF sharing, backup/restore, cashbook, purchases, reminders, recycle bin and Urdu RTL.
-5. Verify airplane-mode operation and confirm customer-facing PDFs/statements do not expose private product costs or profit.
-6. Test upgrade and restore safety, including a backup created before destructive restore and app update with the same signing identity.
+## Verification results
+1. GitHub Actions run `47487595031`, attempt 2, on commit `ea2da0c4001eae9ec760983644765d590f654efa`: unit-test task passed, debug APK assembly passed, APK existence check passed, artifact upload passed.
+2. The workflow log reports `BUILD SUCCESSFUL` for both `testDebugUnitTest` and `assembleDebug`.
+3. Uploaded artifact: `easykhata-next-debug-apk`; artifact ID `15919207370`; ZIP size `16,183,934` bytes; SHA-256 `6003f7a30f44498b740ed7412cfe4ed197ef60215f9e5deb35a9b44bc8b2ecd6`; retention until 2026-12-19.
+
+## Remaining physical-device acceptance tests
+1. Install on a physical Android device and validate launch, database creation, customer CRUD, product CRUD, amount/weight sales, discounts, split payments, balance settlement, payment reversal, returns, owner PIN, monthly profit, PDF sharing, backup/restore, cashbook, purchases, reminders, recycle bin and Urdu RTL.
+2. Verify airplane-mode operation and confirm customer-facing PDFs/statements do not expose private product costs or profit.
+3. Test upgrade and restore safety, including a backup created before destructive restore and app update with the same signing identity.
 
 ## Known release blockers / limitations
 - No physical-device or emulator test has yet been recorded.
@@ -36,4 +38,4 @@
 - Debug APK is not a Play Store release build and has no production signing/release configuration.
 
 ## Release decision
-Do not label the app production-ready until compilation, automated tests, artifact inspection and physical-device acceptance tests all pass. A green CI build alone does not complete device validation.
+CI compilation, automated tests and APK artifact generation have passed on the recorded commit. Do not label the app production-ready until the remaining physical-device acceptance tests pass. A green CI build alone does not prove runtime correctness.
