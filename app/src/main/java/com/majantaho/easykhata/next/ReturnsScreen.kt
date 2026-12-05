@@ -33,7 +33,7 @@ internal fun ReturnsScreen(
                     Text(sale.receiptNo, style = MaterialTheme.typography.titleMedium)
                     Text("${sale.customerName} • ${sale.createdAt}")
                     Text("Net bill: Rs ${String.format(Locale.US, "%,.2f", sale.totalPaisa / 100.0)}")
-                    val lines = remember(sale.id) { sales.lines(sale.id) }
+                    val lines = sales.lines(sale.id)
                     lines.forEach { line ->
                         val remaining = line.grams - line.returnedGrams
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -80,7 +80,7 @@ private fun ReturnDialog(
                 Text("Remaining eligible quantity: $remaining g")
                 OutlinedTextField(
                     value = grams,
-                    onValueChange = { grams = it.filter(Char::isDigit) },
+                    onValueChange = { grams = it.filter { ch -> ch.isDigit() } },
                     label = { Text("Returned weight (grams)") },
                     singleLine = true
                 )

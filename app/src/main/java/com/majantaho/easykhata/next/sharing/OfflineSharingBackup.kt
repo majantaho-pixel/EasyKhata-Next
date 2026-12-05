@@ -105,7 +105,14 @@ object OfflineSharingBackup {
         val lines = mutableListOf(businessName.ifBlank { "Easy Khata" }, "SALES RECEIPT", "Receipt: ${sale.receiptNo}",
             "Customer: ${sale.customerName}", "Date: ${sale.createdAt}", "", "ITEM | WEIGHT | RATE/KG | AMOUNT")
         items.forEach { lines += "${it.productName} | ${it.grams} g | ${rupees(it.ratePaisaPerKg)} | ${rupees(it.totalPaisa)}" }
-        lines += ""; lines += "TOTAL: ${rupees(sale.totalPaisa)}"
+        val subtotal = items.sumOf { it.totalPaisa }
+        val due = sale.totalPaisa - sale.paidPaisa
+        lines += ""
+        lines += "SUBTOTAL: ${rupees(subtotal)}"
+        lines += "DISCOUNT: ${rupees(sale.discountPaisa)}"
+        lines += "TOTAL: ${rupees(sale.totalPaisa)}"
+        lines += "RECEIVED: ${rupees(sale.paidPaisa)} (${sale.paymentMethod})"
+        lines += "BALANCE DUE: ${rupees(due)}"
         return writePdf(context, "Receipt-${safe(sale.receiptNo)}", lines)
     }
 

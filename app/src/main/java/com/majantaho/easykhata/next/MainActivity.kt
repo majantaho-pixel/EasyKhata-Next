@@ -317,7 +317,7 @@ private fun SalesScreen(rows: List<SaleRecord>, onShare: (SaleRecord) -> Unit) {
         items(rows, key = { it.id }) { s ->
             ListItem(
                 headlineContent = { Text(s.receiptNo, fontWeight = FontWeight.Medium) },
-                supportingContent = { Text("${s.customerName} • ${s.createdAt}") },
+                supportingContent = { Text("${s.customerName} • ${s.createdAt}\nDiscount: ${money(s.discountPaisa)} • Received: ${money(s.paidPaisa)} • ${s.paymentMethod} • Due: ${money(s.totalPaisa - s.paidPaisa)}") },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold); IconButton(onClick = { onShare(s) }) { Icon(Icons.Default.Share, "Share receipt PDF") } } }
             )
             HorizontalDivider()
