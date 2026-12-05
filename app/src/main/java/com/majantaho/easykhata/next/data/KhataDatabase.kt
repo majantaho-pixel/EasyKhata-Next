@@ -1,5 +1,7 @@
 package com.majantaho.easykhata.next.data
 
+import com.majantaho.easykhata.next.domain.usecase.SaleQuantityCalculator
+
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
