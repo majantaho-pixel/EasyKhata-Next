@@ -1,6 +1,7 @@
 package com.majantaho.easykhata.next.sharing
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -75,6 +76,10 @@ object OfflineSharingBackup {
         require(found && manifest.contains("format=easykhata-next-backup") && manifest.contains("version=1")) { "Unsupported backup archive" }
         val expected = Regex("(?m)^sha256=([a-fA-F0-9]{64})$").find(manifest)?.groupValues?.get(1) ?: error("Backup checksum is missing")
         require(sha256(staged).equals(expected, true)) { "Backup integrity check failed" }
+        val integrity = SQLiteDatabase.openDatabase(staged.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("PRAGMA integrity_check", null).use { cursor -> cursor.moveToFirst() && cursor.getString(0) == "ok" }
+        }
+        require(integrity) { "The backup database failed SQLite integrity validation" }
         return staged
     }
 
