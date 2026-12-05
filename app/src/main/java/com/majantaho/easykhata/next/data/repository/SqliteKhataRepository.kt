@@ -1,0 +1,27 @@
+package com.majantaho.easykhata.next.data.repository
+
+import com.majantaho.easykhata.next.data.*
+import com.majantaho.easykhata.next.domain.repository.KhataRepository
+
+/** SQLite adapter; this is the only application layer coupled to KhataDatabase. */
+class SqliteKhataRepository(private val database: KhataDatabase) : KhataRepository {
+    override fun customers() = database.customers()
+    override fun addCustomer(name: String, phone: String) = database.addCustomer(name, phone)
+    override fun products() = database.products()
+    override fun saveProduct(id: Long?, name: String, ratePaisaPerKg: Long, costPaisaPerKg: Long) =
+        database.saveProduct(id, name, ratePaisaPerKg, costPaisaPerKg)
+    override fun deactivateProduct(id: Long) = database.deactivateProduct(id)
+    override fun addLedger(customerId: Long, title: String, amountPaisa: Long, type: String) =
+        database.addLedger(customerId, title, amountPaisa, type)
+    override fun ledger(customerId: Long) = database.ledger(customerId)
+    override fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String) =
+        database.createSale(customerId, customerName, lines, notes)
+    override fun sales() = database.sales()
+    override fun saleLines(saleId: Long) = database.saleLines(saleId)
+    override fun addReturn(saleItemId: Long, grams: Int, reason: String) = database.addReturn(saleItemId, grams, reason)
+    override fun amountToGrams(amountPaisa: Long, ratePaisaPerKg: Long) = database.amountToGrams(amountPaisa, ratePaisaPerKg)
+    override fun gramsToAmount(grams: Int, ratePaisaPerKg: Long) = database.gramsToAmount(grams, ratePaisaPerKg)
+    override fun report(month: String) = database.report(month)
+    override fun setting(key: String, fallback: String) = database.setting(key, fallback)
+    override fun setSetting(key: String, value: String) = database.setSetting(key, value)
+}
