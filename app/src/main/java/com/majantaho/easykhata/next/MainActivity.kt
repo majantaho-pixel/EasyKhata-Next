@@ -1,9 +1,5 @@
 package com.majantaho.easykhata.next
 
-import android.content.ContentValues
-import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,70 +19,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.majantaho.easykhata.next.data.KhataDatabase
 
 data class Customer(val id: Long, val name: String, val phone: String, val balance: Long)
 data class Entry(val id: Long, val title: String, val amount: Long, val type: String, val date: String)
 
-class KhataDb(context: Context) : SQLiteOpenHelper(context, "easykhata_next.db", null, 1) {
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE customers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', balance INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, title TEXT NOT NULL, amount INTEGER NOT NULL, type TEXT NOT NULL, date TEXT NOT NULL, FOREIGN KEY(customer_id) REFERENCES customers(id))")
-        db.execSQL("CREATE TABLE products(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, rate_per_kg REAL NOT NULL, purchase_cost_per_kg REAL NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, total_paisa INTEGER NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(customer_id) REFERENCES customers(id))")
-        db.execSQL("CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL, product_name TEXT NOT NULL, grams INTEGER NOT NULL, unit_rate REAL NOT NULL, line_total_paisa INTEGER NOT NULL, private_cost_paisa INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(sale_id) REFERENCES sales(id))")
-    }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
-    fun customers(): List<Customer> {
-        val out = mutableListOf<Customer>()
-        readableDatabase.rawQuery("SELECT id,name,phone,balance FROM customers ORDER BY name", null).use { c ->
-            while (c.moveToNext()) out += Customer(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))
-        }
-        return out
-    }
-    fun addCustomer(name: String, phone: String) {
-        writableDatabase.insertOrThrow("customers", null, ContentValues().apply { put("name", name); put("phone", phone) })
-    }
-    fun entries(customerId: Long): List<Entry> {
-        val out = mutableListOf<Entry>()
-        readableDatabase.rawQuery("SELECT id,title,amount,type,date FROM ledger WHERE customer_id=? ORDER BY id DESC", arrayOf(customerId.toString())).use { c ->
-            while (c.moveToNext()) out += Entry(c.getLong(0), c.getString(1), c.getLong(2), c.getString(3), c.getString(4))
-        }
-        return out
-    }
-    fun addLedger(customerId: Long, title: String, amount: Long, type: String) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-            db.insertOrThrow("ledger", null, ContentValues().apply {
-                put("customer_id", customerId); put("title", title); put("amount", amount); put("type", type); put("date", now)
-            })
-            val delta = if (type == "GAVE") amount else -amount
-            db.execSQL("UPDATE customers SET balance=balance+? WHERE id=?", arrayOf(delta, customerId))
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
-    }
-}
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val db = KhataDb(this)
+        val db = KhataDatabase(this)
         setContent { MaterialTheme { KhataApp(db) } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KhataApp(db: KhataDb) {
+fun KhataApp(db: KhataDatabase) {
     var refresh by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Customer?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var showEntry by remember { mutableStateOf(false) }
-    val customers = remember(refresh) { db.customers() }
+    val customers = remember(refresh) { db.customers().map { Customer(it.id, it.name, it.phone, it.balancePaisa / 100) } }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -129,7 +82,7 @@ fun KhataApp(db: KhataDb) {
             }
         } else {
             val current = customers.firstOrNull { it.id == selected!!.id } ?: selected!!
-            val entries = remember(refresh, current.id) { db.entries(current.id) }
+            val entries = remember(refresh, current.id) { db.ledger(current.id).map { Entry(it.id, it.title, it.amountPaisa / 100, it.type, it.createdAt) } }
             Column(Modifier.padding(padding).fillMaxSize().padding(16.dp)) {
                 Text("Account balance", style = MaterialTheme.typography.labelLarge)
                 Text("Rs ${current.balance}", style = MaterialTheme.typography.headlineMedium, color = if (current.balance >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -191,7 +144,7 @@ fun KhataApp(db: KhataDb) {
                 TextButton(onClick = {
                     val value = amount.toLongOrNull()
                     if (value != null && value > 0) {
-                        db.addLedger(selected!!.id, title.ifBlank { if (type == "GAVE") "Amount given" else "Amount received" }, value, type)
+                        db.addLedger(selected!!.id, title.ifBlank { if (type == "GAVE") "Amount given" else "Amount received" }, Math.multiplyExact(value, 100L), type)
                         refresh++; showEntry = false
                     }
                 }, enabled = (amount.toLongOrNull() ?: 0) > 0) { Text("Save") }
