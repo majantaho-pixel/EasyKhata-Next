@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
@@ -1092,10 +1093,13 @@ private fun SaleDialog(
                 Text("Purchase cost is private. Set it later in Products.", style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(onClick = {
-                val updated = onAddProduct(newName, newRate)
-                catalog.clear(); catalog.addAll(updated)
-                catalog.lastOrNull { it.name.equals(newName.trim(), true) }?.let { selectedProductId = it.id }
-                newName = ""; newRate = ""; showAddProduct = false; tab = 0
+                runCatching { onAddProduct(newName, newRate) }
+                    .onSuccess { updated ->
+                        catalog.clear(); catalog.addAll(updated)
+                        catalog.lastOrNull { it.name.equals(newName.trim(), true) }?.let { selectedProductId = it.id }
+                        newName = ""; newRate = ""; showAddProduct = false; tab = 0
+                    }
+                    .onFailure { error = it.message ?: "Could not add catalogue item" }
             }, enabled = newName.isNotBlank() && runCatching { MoneyParser.rupeesToPaisa(newRate) > 0 }.getOrDefault(false)) { Text("Add item") } },
             dismissButton = { TextButton(onClick = { showAddProduct = false }) { Text("Cancel") } }
         )
