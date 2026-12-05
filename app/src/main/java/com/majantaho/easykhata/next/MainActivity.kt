@@ -36,7 +36,7 @@ import java.util.Locale
 
 private enum class Screen(val label: String) {
     HOME("Overview"), CUSTOMERS("Customers"), PRODUCTS("Products"),
-    SALES("Sales"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings"), TOOLS("Tools"), CASHBOOK("Cashbook"), PURCHASES("Purchases"), REMINDERS("Reminders"), RECYCLE("Recycle bin")
+    SALES("Sales"), RECEIPT("Receipt"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings"), TOOLS("Tools"), CASHBOOK("Cashbook"), PURCHASES("Purchases"), REMINDERS("Reminders"), RECYCLE("Recycle bin")
 }
 
 private fun ownerScreens(): Set<Screen> = setOf(
@@ -59,6 +59,7 @@ private fun screenLabel(screen: Screen, language: String): String {
         Screen.PURCHASES -> "خریداری"
         Screen.REMINDERS -> "یاددہانیاں"
         Screen.RECYCLE -> "ری سائیکل بن"
+        Screen.RECEIPT -> "رسید"
     }
 }
 private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
@@ -124,6 +125,9 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     var editingProduct by remember { mutableStateOf<ProductRecord?>(null) }
     var showProductDialog by remember { mutableStateOf(false) }
     var showSaleDialog by remember { mutableStateOf(false) }
+    var completedSale by remember { mutableStateOf<SaleRecord?>(null) }
+    var completedSaleLines by remember { mutableStateOf<List<SaleLineRecord>>(emptyList()) }
+    var receiptTab by remember { mutableIntStateOf(0) }
     var showChangePin by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
@@ -133,15 +137,26 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val selected = customerRows.firstOrNull { it.id == selectedCustomer }
     val month = remember(refresh) { todayMonth() }
     val report = remember(refresh) { reports.monthly(month) }
+    val receiptSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val sale = completedSale
+        if (uri != null && sale != null) runCatching {
+            val pdf = OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business"))
+            context.contentResolver.openOutputStream(uri)?.use { output -> pdf.inputStream().use { it.copyTo(output) } }
+                ?: error("Could not open the selected PDF destination")
+            backupMessage = "Receipt PDF saved successfully"
+        }.onFailure { backupMessage = it.message ?: "Could not save receipt PDF" }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides if (appLanguage == "ur") LayoutDirection.Rtl else LayoutDirection.Ltr) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(selected?.name ?: if (appLanguage == "ur") "آسان کھاتہ" else "Easy Khata Next", fontWeight = FontWeight.SemiBold) },
+                title = { Text(if (screen == Screen.RECEIPT) "Sale darj ho gai" else selected?.name ?: if (appLanguage == "ur") "آسان کھاتہ" else "Easy Khata Next", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     if (selectedCustomer != null) IconButton(onClick = { selectedCustomer = null; screen = Screen.CUSTOMERS }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                    } else if (screen == Screen.RECEIPT) IconButton(onClick = { screen = Screen.SALES; completedSale = null; completedSaleLines = emptyList() }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back to sales")
                     }
                 },
                 actions = {
@@ -155,7 +170,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             )
         },
         bottomBar = {
-            NavigationBar {
+            if (screen != Screen.RECEIPT) NavigationBar {
                 listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.RETURNS, Screen.REPORTS, Screen.TOOLS, Screen.SETTINGS).forEach { item ->
                     NavigationBarItem(
                         selected = screen == item && selectedCustomer == null,
@@ -166,6 +181,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                                 Screen.CUSTOMERS -> Icons.Default.People
                                 Screen.PRODUCTS -> Icons.Default.Inventory2
                                 Screen.SALES -> Icons.Default.ReceiptLong
+                                Screen.RECEIPT -> Icons.Default.Receipt
                                 Screen.RETURNS -> Icons.Default.AssignmentReturn
                                 Screen.REPORTS -> Icons.Default.Analytics
                                 Screen.SETTINGS -> Icons.Default.Settings
@@ -201,7 +217,8 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 Screen.PRODUCTS -> ProductsScreen(productRows, onEdit = { editingProduct = it; showProductDialog = true }, onArchive = {
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
-                Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
+                Screen.SALES -> SalesScreen(saleRows, onOpen = { sale -> completedSale = sale; completedSaleLines = sales.lines(sale.id); receiptTab = 0; screen = Screen.RECEIPT }, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
+                Screen.RECEIPT -> completedSale?.let { sale -> ReceiptPreviewScreen(sale, completedSaleLines, settings.get("business_name", "My Business"), receiptTab, onTabChange = { receiptTab = it }, onWhatsApp = { runCatching { OfflineSharingBackup.createReceipt(context, sale, completedSaleLines, settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt on WhatsApp") }.onFailure { backupMessage = it.message } }, onPdfDownload = { receiptSaveLauncher.launch("Receipt-${sale.receiptNo}.pdf") }, onDone = { completedSale = null; completedSaleLines = emptyList(); screen = Screen.SALES }) } ?: EmptyState("No receipt selected", "Create a sale to view its receipt.")
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
                 Screen.TOOLS -> BusinessToolsMenu(appLanguage, onCashbook = { screen = Screen.CASHBOOK }, onPurchases = { screen = Screen.PURCHASES }, onReminders = { screen = Screen.REMINDERS }, onRecycle = { screen = Screen.RECYCLE })
@@ -283,8 +300,13 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 val discount = if (discountText.isBlank()) 0L else MoneyParser.rupeesToPaisa(discountText)
                 val paid = if (paidText.isBlank()) 0L else MoneyParser.rupeesToPaisa(paidText)
                 val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes, discountPaisa = discount, paidPaisa = paid, paymentMethod = if (parts.size > 1) "MULTIPLE" else parts.singleOrNull()?.method ?: method, paymentParts = parts))
-                refresh++; showSaleDialog = false
-                message = "Sale saved. Receipt: ${result.sale.receiptNo} • ${money(result.amountPaisa)}"
+                refresh++
+                completedSale = result.sale
+                completedSaleLines = result.lines
+                receiptTab = 0
+                showSaleDialog = false
+                screen = Screen.RECEIPT
+                message = null
             }.onFailure { message = it.message ?: "Could not complete sale" }
         }
     )
@@ -407,11 +429,12 @@ private fun ProductsScreen(rows: List<ProductRecord>, onEdit: (ProductRecord) ->
     }
 }
 @Composable
-private fun SalesScreen(rows: List<SaleRecord>, onShare: (SaleRecord) -> Unit) {
+private fun SalesScreen(rows: List<SaleRecord>, onOpen: (SaleRecord) -> Unit, onShare: (SaleRecord) -> Unit) {
     if (rows.isEmpty()) EmptyState("No sales yet", "Create a sale to generate a receipt and update the customer's account.")
     else LazyColumn {
         items(rows, key = { it.id }) { s ->
             ListItem(
+                modifier = Modifier.clickable { onOpen(s) },
                 headlineContent = { Text(s.receiptNo, fontWeight = FontWeight.Medium) },
                 supportingContent = { Text("${s.customerName} • ${s.createdAt}\nDiscount: ${money(s.discountPaisa)} • Received: ${money(s.paidPaisa)} • ${s.paymentMethod} • Due: ${money(s.totalPaisa - s.paidPaisa)}") },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold); IconButton(onClick = { onShare(s) }) { Icon(Icons.Default.Share, "Share receipt PDF") } } }
@@ -739,6 +762,90 @@ private fun ProductDialog(existing: ProductRecord?, onDismiss: () -> Unit, onSav
         confirmButton = { TextButton(onClick = { onSave(name, rate, cost.ifBlank { "0" }) }, enabled = name.isNotBlank() && rate.toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true && (cost.ifBlank { "0" }).toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
+@Composable
+private fun ReceiptPreviewScreen(
+    sale: SaleRecord,
+    lines: List<SaleLineRecord>,
+    businessName: String,
+    selectedTab: Int,
+    onTabChange: (Int) -> Unit,
+    onWhatsApp: () -> Unit,
+    onPdfDownload: () -> Unit,
+    onDone: () -> Unit
+) {
+    val subtotal = lines.sumOf { it.totalPaisa }
+    val due = (sale.totalPaisa - sale.paidPaisa).coerceAtLeast(0L)
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        TabRow(selectedTabIndex = selectedTab) {
+            Tab(selected = selectedTab == 0, onClick = { onTabChange(0) }, text = { Text("Receipt") })
+            Tab(selected = selectedTab == 1, onClick = { onTabChange(1) }, text = { Text("Invoice") })
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 14.dp)) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(businessName.ifBlank { "Easy Khata" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+                        Text(if (selectedTab == 0) "RECEIPT" else "INVOICE", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (selectedTab == 0) "Receipt No." else "Invoice No.")
+                            Text(if (selectedTab == 0) sale.receiptNo else "INV-${sale.id}", fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Date")
+                            Text(sale.createdAt)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Customer")
+                            Text(sale.customerName, fontWeight = FontWeight.SemiBold)
+                        }
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Item", Modifier.weight(1.6f), fontWeight = FontWeight.SemiBold)
+                            Text("Weight", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text("Amount", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                        }
+                        lines.forEach { line ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(line.productName, Modifier.weight(1.6f))
+                                Text("${line.grams} g", Modifier.weight(1f))
+                                Text(money(line.totalPaisa), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(money(subtotal)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Discount"); Text(money(sale.discountPaisa)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("TOTAL", fontWeight = FontWeight.Bold)
+                            Text(money(sale.totalPaisa), fontWeight = FontWeight.Bold)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Received"); Text(money(sale.paidPaisa)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Balance Due"); Text(money(due), fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+        Button(onClick = onWhatsApp, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color(0xFF25D366))) {
+            Icon(Icons.Default.Share, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("WhatsApp par share karein")
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onPdfDownload, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Download, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("PDF download")
+            }
+            Button(onClick = onDone, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.Check, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Done")
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String, String, String, String, List<PaymentPart>) -> Unit) {
@@ -794,9 +901,15 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                     keyboardOptions = KeyboardOptions(keyboardType = if (mode == SaleQuantityMode.WEIGHT_GRAMS) KeyboardType.Number else KeyboardType.Decimal),
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (product != null && valid) {
-                    val grams = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toIntOrNull() ?: 0
-                        else runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
-                    Text("Approx. weight: $grams g", style = MaterialTheme.typography.bodySmall)
+                    if (mode == SaleQuantityMode.WEIGHT_GRAMS) {
+                        val grams = quantity.toIntOrNull() ?: 0
+                        val amount = runCatching { SaleQuantityCalculator.gramsToAmount(grams, product.ratePaisaPerKg) }.getOrDefault(0L)
+                        Text("Calculated amount: ${money(amount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        val enteredAmount = runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrDefault(0L)
+                        val grams = runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
+                        Text("Approx. weight: ${grams} g  •  Bill amount: ${money(enteredAmount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 OutlinedButton(onClick = {
                     val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()
@@ -811,11 +924,28 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                 Text("Bill items (${cart.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 cart.forEachIndexed { index, line ->
                     val p = products.firstOrNull { it.id == line.productId }
+                    val grams = if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) line.quantity.toInt() else
+                        p?.let { runCatching { SaleQuantityCalculator.amountToGrams(line.quantity, it.ratePaisaPerKg) }.getOrDefault(0) } ?: 0
+                    val amount = if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else
+                        p?.let { runCatching { SaleQuantityCalculator.gramsToAmount(grams, it.ratePaisaPerKg) }.getOrDefault(0L) } ?: 0L
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${p?.name ?: "Product"} • ${if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) "${line.quantity} g" else money(line.quantity)}",
-                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.weight(1f)) {
+                            Text(p?.name ?: "Product", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("${grams} g • ${money(amount)}", style = MaterialTheme.typography.bodySmall)
+                        }
                         IconButton(onClick = { cart.removeAt(index) }) { Icon(Icons.Default.Close, "Remove item") }
                     }
+                }
+                val billPreview = cart.sumOf { line ->
+                    if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else {
+                        val p = products.firstOrNull { it.id == line.productId }
+                        p?.let { SaleQuantityCalculator.gramsToAmount(line.quantity.toInt(), it.ratePaisaPerKg) } ?: 0L
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Bill total", fontWeight = FontWeight.Bold)
+                    Text(money(billPreview), fontWeight = FontWeight.Bold)
                 }
             }
             OutlinedTextField(discountText, { discountText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Discount (Rs, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -851,4 +981,4 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 private fun SalesServiceAmountPreview(amount: String, ratePaisaPerKg: Long): Int =
-    (MoneyParser.rupeesToPaisa(amount) * 1000L / ratePaisaPerKg).toInt()
+    SaleQuantityCalculator.amountToGrams(MoneyParser.rupeesToPaisa(amount), ratePaisaPerKg)

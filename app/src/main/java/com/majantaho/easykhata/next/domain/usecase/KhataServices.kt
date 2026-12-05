@@ -97,7 +97,7 @@ class SalesService(private val repository: KhataRepository) {
                 }
             }
             require(grams > 0) { "Entered amount is too small to calculate a saleable weight" }
-            SaleLineInput(product.id, product.name, grams, product.ratePaisaPerKg, product.costPaisaPerKg)
+            SaleLineInput(product.id, product.name, grams, product.ratePaisaPerKg, product.costPaisaPerKg, if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else null)
         }
         val customer = request.customerId?.let { id ->
             repository.customers().firstOrNull { it.id == id }

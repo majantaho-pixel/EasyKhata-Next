@@ -102,18 +102,56 @@ object OfflineSharingBackup {
     }
 
     fun createReceipt(context: Context, sale: SaleRecord, items: List<SaleLineRecord>, businessName: String): File {
-        val lines = mutableListOf(businessName.ifBlank { "Easy Khata" }, "SALES RECEIPT", "Receipt: ${sale.receiptNo}",
-            "Customer: ${sale.customerName}", "Date: ${sale.createdAt}", "", "ITEM | WEIGHT | RATE/KG | AMOUNT")
-        items.forEach { lines += "${it.productName} | ${it.grams} g | ${rupees(it.ratePaisaPerKg)} | ${rupees(it.totalPaisa)}" }
+        val pdf = PdfDocument()
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        val canvas = page.canvas
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 22f; isFakeBoldText = true }
+        val heading = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f; isFakeBoldText = true }
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f }
+        val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = android.graphics.Color.DKGRAY }
+        val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1f; color = android.graphics.Color.LTGRAY }
+        var y = 52f
+        canvas.drawText(businessName.ifBlank { "Easy Khata" }.take(42), 36f, y, title); y += 30f
+        canvas.drawText("SALES RECEIPT", 36f, y, heading); y += 24f
+        canvas.drawLine(36f, y, 559f, y, rule); y += 22f
+        canvas.drawText("Receipt No: ${sale.receiptNo}", 36f, y, body)
+        canvas.drawText("Date: ${sale.createdAt.take(24)}", 330f, y, body); y += 20f
+        canvas.drawText("Customer: ${sale.customerName.take(48)}", 36f, y, body); y += 24f
+        canvas.drawLine(36f, y, 559f, y, rule); y += 20f
+        canvas.drawText("ITEM", 36f, y, heading)
+        canvas.drawText("WEIGHT", 330f, y, heading)
+        canvas.drawText("AMOUNT", 470f, y, heading); y += 18f
+        items.forEach { item ->
+            val name = item.productName.take(38)
+            canvas.drawText(name, 36f, y, body)
+            canvas.drawText("${item.grams} g", 330f, y, body)
+            canvas.drawText(rupees(item.totalPaisa), 470f, y, body)
+            y += 19f
+        }
+        y += 6f
+        canvas.drawLine(36f, y, 559f, y, rule); y += 22f
         val subtotal = items.sumOf { it.totalPaisa }
-        val due = sale.totalPaisa - sale.paidPaisa
-        lines += ""
-        lines += "SUBTOTAL: ${rupees(subtotal)}"
-        lines += "DISCOUNT: ${rupees(sale.discountPaisa)}"
-        lines += "TOTAL: ${rupees(sale.totalPaisa)}"
-        lines += "RECEIVED: ${rupees(sale.paidPaisa)} (${sale.paymentMethod})"
-        lines += "BALANCE DUE: ${rupees(due)}"
-        return writePdf(context, "Receipt-${safe(sale.receiptNo)}", lines)
+        val totals = listOf(
+            "SUBTOTAL" to subtotal,
+            "DISCOUNT" to sale.discountPaisa,
+            "TOTAL" to sale.totalPaisa,
+            "RECEIVED" to sale.paidPaisa,
+            "BALANCE DUE" to (sale.totalPaisa - sale.paidPaisa).coerceAtLeast(0L)
+        )
+        totals.forEachIndexed { index, pair ->
+            val paint = if (index == 2 || index == 4) heading else body
+            canvas.drawText(pair.first, 340f, y, paint)
+            canvas.drawText(rupees(pair.second), 470f, y, paint)
+            y += 21f
+        }
+        y += 16f
+        canvas.drawLine(36f, y, 559f, y, rule); y += 22f
+        canvas.drawText("Thank you for your business", 36f, y, muted)
+        pdf.finishPage(page)
+        val file = File(context.cacheDir, "Receipt-${safe(sale.receiptNo)}.pdf")
+        FileOutputStream(file).use { pdf.writeTo(it) }
+        pdf.close()
+        return file
     }
 
     private fun writePdf(context: Context, name: String, lines: List<String>): File {
