@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -299,6 +301,11 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         customers = customerRows,
         products = productRows,
         onDismiss = { showSaleDialog = false },
+        onAddProduct = { name, rate ->
+            products.save(null, name, MoneyParser.rupeesToPaisa(rate), 0L)
+            refresh++
+            products.list()
+        },
         onComplete = { customerId, lines, notes, discountText, paidText, method, parts ->
             runCatching {
                 val discount = if (discountText.isBlank()) 0L else MoneyParser.rupeesToPaisa(discountText)
@@ -859,137 +866,241 @@ private fun ReceiptPreviewScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String, String, String, String, List<PaymentPart>) -> Unit) {
-    var customerId by remember { mutableStateOf<Long?>(null) }
-    var customerExpanded by remember { mutableStateOf(false) }
-    var productId by remember { mutableStateOf(products.firstOrNull()?.id) }
-    var productExpanded by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(SaleQuantityMode.WEIGHT_GRAMS) }
+private fun SaleDialog(
+    customers: List<CustomerRecord>,
+    products: List<ProductRecord>,
+    onDismiss: () -> Unit,
+    onAddProduct: (String, String) -> List<ProductRecord>,
+    onComplete: (Long?, List<SaleLineRequest>, String, String, String, String, List<PaymentPart>) -> Unit
+) {
+    var stage by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableStateOf(SaleQuantityMode.AMOUNT_PAISA) }
+    var selectedProductId by remember { mutableStateOf(products.firstOrNull()?.id) }
     var quantity by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var discountText by remember { mutableStateOf("") }
-    var paidText by remember { mutableStateOf("") }
-    var paymentMethod by remember { mutableStateOf("CASH") }
-    var secondPaymentAmount by remember { mutableStateOf("") }
-    var secondPaymentMethod by remember { mutableStateOf("EASYPAISA") }
+    var search by remember { mutableStateOf("") }
+    var showAddProduct by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newRate by remember { mutableStateOf("") }
+    var customerId by remember { mutableStateOf<Long?>(null) }
+    var customerMenu by remember { mutableStateOf(false) }
+    var payment by remember { mutableStateOf("CASH") }
+    var discount by remember { mutableStateOf("") }
+    var paid by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val catalog = remember(products) { products.toMutableStateList() }
     val cart = remember { mutableStateListOf<SaleLineRequest>() }
-    val product = products.firstOrNull { it.id == productId }
-    val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true
-        else runCatching { MoneyParser.rupeesToPaisa(quantity) > 0 }.getOrDefault(false)
-    val valid = product != null && validQuantity
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("New sale") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 520.dp)) {
-            ExposedDropdownMenuBox(expanded = customerExpanded, onExpandedChange = { customerExpanded = it }) {
-                OutlinedTextField(
-                    value = customers.firstOrNull { it.id == customerId }?.name ?: "Walk-in customer",
-                    onValueChange = {}, readOnly = true, label = { Text("Customer (optional)") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerExpanded) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
-                )
-                ExposedDropdownMenu(expanded = customerExpanded, onDismissRequest = { customerExpanded = false }) {
-                    DropdownMenuItem(text = { Text("Walk-in customer") }, onClick = { customerId = null; customerExpanded = false })
-                    customers.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { customerId = c.id; customerExpanded = false }) }
-                }
-            }
-            if (products.isEmpty()) Text("Add a product before creating a sale.")
-            else {
-                ExposedDropdownMenuBox(expanded = productExpanded, onExpandedChange = { productExpanded = it }) {
-                    OutlinedTextField(
-                        value = product?.name ?: "Select product", onValueChange = {}, readOnly = true,
-                        label = { Text("Product") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(productExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = productExpanded, onDismissRequest = { productExpanded = false }) {
-                        products.forEach { p -> DropdownMenuItem(text = { Text("${p.name} • ${money(p.ratePaisaPerKg)}/kg") }, onClick = { productId = p.id; productExpanded = false }) }
+    val product = catalog.firstOrNull { it.id == selectedProductId }
+    fun grams(line: SaleLineRequest): Int = if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) line.quantity.toInt() else {
+        val p = catalog.firstOrNull { it.id == line.productId }
+        if (p == null) 0 else runCatching { SaleQuantityCalculator.amountToGrams(line.quantity, p.ratePaisaPerKg) }.getOrDefault(0)
+    }
+    fun lineAmount(line: SaleLineRequest): Long = if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else {
+        val p = catalog.firstOrNull { it.id == line.productId }
+        if (p == null) 0L else runCatching { SaleQuantityCalculator.gramsToAmount(line.quantity.toInt(), p.ratePaisaPerKg) }.getOrDefault(0L)
+    }
+    val subtotal = cart.sumOf { lineAmount(it) }
+    val discountPaisa = runCatching { if (discount.isBlank()) 0L else MoneyParser.rupeesToPaisa(discount) }.getOrDefault(0L)
+    val total = (subtotal - discountPaisa).coerceAtLeast(0L)
+    val paidPaisa = runCatching { if (payment == "UDHAAR") 0L else if (paid.isBlank()) total else MoneyParser.rupeesToPaisa(paid) }.getOrDefault(-1L)
+    val valid = product != null && quantity.isNotBlank() && runCatching {
+        if (mode == SaleQuantityMode.AMOUNT_PAISA) MoneyParser.rupeesToPaisa(quantity) > 0 else (quantity.toIntOrNull() ?: 0) > 0
+    }.getOrDefault(false)
+    val filtered = catalog.filter { it.name.contains(search, true) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (stage == 1) { stage = 0; error = null } else onDismiss() }) { Icon(Icons.Default.ArrowBack, "Back") }
+                    Column {
+                        Text(if (stage == 0) "Sale darj karein" else "Sale confirm karein", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(if (stage == 0) "Items select karein" else "Dekhein aur darj karein", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(mode == SaleQuantityMode.WEIGHT_GRAMS, { mode = SaleQuantityMode.WEIGHT_GRAMS; quantity = "" }, label = { Text("Enter grams") })
-                    FilterChip(mode == SaleQuantityMode.AMOUNT_PAISA, { mode = SaleQuantityMode.AMOUNT_PAISA; quantity = "" }, label = { Text("Enter rupees") })
-                }
-                OutlinedTextField(quantity, { quantity = it.filter { ch -> ch.isDigit() || (mode == SaleQuantityMode.AMOUNT_PAISA && ch == '.') } },
-                    label = { Text(if (mode == SaleQuantityMode.WEIGHT_GRAMS) "Weight (grams)" else "Amount (Rs)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = if (mode == SaleQuantityMode.WEIGHT_GRAMS) KeyboardType.Number else KeyboardType.Decimal),
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                if (product != null && valid) {
-                    if (mode == SaleQuantityMode.WEIGHT_GRAMS) {
-                        val grams = quantity.toIntOrNull() ?: 0
-                        val amount = runCatching { SaleQuantityCalculator.gramsToAmount(grams, product.ratePaisaPerKg) }.getOrDefault(0L)
-                        Text("Calculated amount: ${money(amount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                    } else {
-                        val enteredAmount = runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrDefault(0L)
-                        val grams = runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
-                        Text("Approx. weight: ${grams} g  •  Bill amount: ${money(enteredAmount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                if (stage == 0) {
+                    TabRow(selectedTabIndex = tab) {
+                        Tab(tab == 0, { tab = 0 }, text = { Text("Foree Amal") })
+                        Tab(tab == 1, { tab = 1 }, text = { Text("Mere Items") })
                     }
-                }
-                OutlinedButton(onClick = {
-                    val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()
-                        else runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrNull()
-                    if (product != null && qty != null && qty > 0) {
-                        cart.add(SaleLineRequest(product.id, mode, qty))
-                        quantity = ""
-                    }
-                }, enabled = valid, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Text("Add item to bill") }
-            }
-            if (cart.isNotEmpty()) {
-                Text("Bill items (${cart.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                cart.forEachIndexed { index, line ->
-                    val p = products.firstOrNull { it.id == line.productId }
-                    val grams = if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) line.quantity.toInt() else
-                        p?.let { runCatching { SaleQuantityCalculator.amountToGrams(line.quantity, it.ratePaisaPerKg) }.getOrDefault(0) } ?: 0
-                    val amount = if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else
-                        p?.let { runCatching { SaleQuantityCalculator.gramsToAmount(grams, it.ratePaisaPerKg) }.getOrDefault(0L) } ?: 0L
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p?.name ?: "Product", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                            Text("${grams} g • ${money(amount)}", style = MaterialTheme.typography.bodySmall)
+                    if (tab == 0) {
+                        Column(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ExposedDropdownMenuBox(expanded = customerMenu, onExpandedChange = { customerMenu = it }) {
+                                OutlinedTextField(product?.name ?: "Select item", {}, readOnly = true, label = { Text("Item") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                                ExposedDropdownMenu(customerMenu, { customerMenu = false }) {
+                                    catalog.forEach { p -> DropdownMenuItem(text = { Text(p.name + " · " + money(p.ratePaisaPerKg) + "/kg") }, onClick = { selectedProductId = p.id; customerMenu = false }) }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(mode == SaleQuantityMode.AMOUNT_PAISA, { mode = SaleQuantityMode.AMOUNT_PAISA; quantity = "" }, label = { Text("Raqam (Rs)") })
+                                FilterChip(mode == SaleQuantityMode.WEIGHT_GRAMS, { mode = SaleQuantityMode.WEIGHT_GRAMS; quantity = "" }, label = { Text("Wazan (g)") })
+                            }
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (mode == SaleQuantityMode.AMOUNT_PAISA) "DAALNI WALI RAQAM" else "DAALNA WALA WAZAN", style = MaterialTheme.typography.labelMedium)
+                                    Text(if (quantity.isBlank()) if (mode == SaleQuantityMode.AMOUNT_PAISA) "Rs 0" else "0 g" else if (mode == SaleQuantityMode.AMOUNT_PAISA) "Rs " + quantity else quantity + " g", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                    if (valid && product != null) {
+                                        val g = if (mode == SaleQuantityMode.AMOUNT_PAISA) runCatching { SaleQuantityCalculator.amountToGrams(MoneyParser.rupeesToPaisa(quantity), product.ratePaisaPerKg) }.getOrDefault(0) else quantity.toIntOrNull() ?: 0
+                                        val a = if (mode == SaleQuantityMode.AMOUNT_PAISA) runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrDefault(0L) else runCatching { SaleQuantityCalculator.gramsToAmount(g, product.ratePaisaPerKg) }.getOrDefault(0L)
+                                        Text(g.toString() + " g  •  " + money(a), color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                            val keys = listOf("1","2","3","4","5","6","7","8","9",if (mode == SaleQuantityMode.AMOUNT_PAISA) "." else "00","0","⌫")
+                            keys.chunked(3).forEach { rowKeys ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowKeys.forEach { key ->
+                                        OutlinedButton(onClick = {
+                                            quantity = when (key) {
+                                                "⌫" -> quantity.dropLast(1)
+                                                "." -> if (!quantity.contains(".")) if (quantity.isBlank()) "0." else quantity + "." else quantity
+                                                else -> if (quantity.length < 10) quantity + key else quantity
+                                            }
+                                        }, modifier = Modifier.weight(1f).height(48.dp)) { Text(key, style = MaterialTheme.typography.titleLarge) }
+                                    }
+                                }
+                            }
+                            Button(onClick = {
+                                val q = if (mode == SaleQuantityMode.AMOUNT_PAISA) runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrNull() else quantity.toLongOrNull()
+                                if (product != null && q != null && q > 0) { cart.add(SaleLineRequest(product.id, mode, q)); quantity = ""; error = null }
+                            }, enabled = valid, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Add Item") }
                         }
-                        IconButton(onClick = { cart.removeAt(index) }) { Icon(Icons.Default.Close, "Remove item") }
+                    } else {
+                        Column(Modifier.weight(1f).fillMaxWidth()) {
+                            Card(Modifier.fillMaxWidth().padding(14.dp).clickable { showAddProduct = true }, colors = CardDefaults.cardColors(containerColor = Color.Black)) {
+                                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Add, null, tint = Color.White)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) { Text("Naya item add karein", color = Color.White, fontWeight = FontWeight.Bold); Text("Apne catalog mein add karein", color = Color.LightGray) }
+                                    Icon(Icons.Default.ChevronRight, null, tint = Color.White)
+                                }
+                            }
+                            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text("Items talash karein...") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+                            Text("AAPKA CATALOG (" + filtered.size + ")", Modifier.padding(16.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (filtered.isEmpty()) EmptyState("No catalogue items", "Add a new item to your catalogue.")
+                            else LazyColumn(Modifier.weight(1f)) {
+                                items(filtered, key = { it.id }) { p ->
+                                    val count = cart.filter { it.productId == p.id && it.quantityMode == SaleQuantityMode.WEIGHT_GRAMS }.sumOf { it.quantity / 1000L }.toInt()
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(Modifier.size(46.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+                                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Inventory2, null) }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) { Text(p.name, fontWeight = FontWeight.SemiBold); Text(money(p.ratePaisaPerKg) + " · per kg", style = MaterialTheme.typography.bodySmall) }
+                                        if (count == 0) OutlinedButton(onClick = { cart.add(SaleLineRequest(p.id, SaleQuantityMode.WEIGHT_GRAMS, 1000L)) }) { Text("+ Add karein") }
+                                        else Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = {
+                                                val i = cart.indexOfLast { it.productId == p.id && it.quantityMode == SaleQuantityMode.WEIGHT_GRAMS }
+                                                if (i >= 0) { val q = cart[i].quantity - 1000L; if (q <= 0) cart.removeAt(i) else cart[i] = cart[i].copy(quantity = q) }
+                                            }) { Icon(Icons.Default.Remove, "Decrease") }
+                                            Text(count.toString(), fontWeight = FontWeight.Bold)
+                                            IconButton(onClick = { cart.add(SaleLineRequest(p.id, SaleQuantityMode.WEIGHT_GRAMS, 1000L)) }) { Icon(Icons.Default.Add, "Increase") }
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("TOTAL · " + cart.size + " ITEMS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(money(subtotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        }
+                        Button(onClick = { stage = 1; payment = "CASH"; paid = (subtotal / 100.0).toString(); error = null }, enabled = cart.isNotEmpty()) { Text("Next  →") }
+                    }
+                } else {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("ITEMS · " + cart.size, style = MaterialTheme.typography.labelMedium)
+                                    cart.forEach { line ->
+                                        val p = catalog.firstOrNull { it.id == line.productId }
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) { Text(p?.name ?: "Item", fontWeight = FontWeight.SemiBold); Text(grams(line).toString() + " g", style = MaterialTheme.typography.bodySmall) }
+                                            Text(money(lineAmount(line)), fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Subtotal"); Text(money(subtotal)) }
+                                }
+                            }
+                        }
+                        item {
+                            Text("PAYMENT KA TAREEQA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf("CASH","UDHAAR").forEach { m ->
+                                    val active = payment == m
+                                    Card(Modifier.weight(1f).clickable { payment = m; paid = if (m == "CASH") (total / 100.0).toString() else "0" }, colors = CardDefaults.cardColors(containerColor = if (active) Color.Black else MaterialTheme.colorScheme.surface)) {
+                                        Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Icon(if (m == "CASH") Icons.Default.AccountBalanceWallet else Icons.Default.Person, null, tint = if (active) Color.White else MaterialTheme.colorScheme.onSurface)
+                                            Text(if (m == "CASH") "Nagad" else "Udhaar", color = if (active) Color.White else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                                            Text(if (m == "CASH") "Cashbook mein add ho ga" else "Khate mein add ho ga", color = if (active) Color.LightGray else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (payment == "UDHAAR") item {
+                            ExposedDropdownMenuBox(customerMenu, { customerMenu = !customerMenu }) {
+                                OutlinedTextField(customers.firstOrNull { it.id == customerId }?.let { it.name + " · " + it.phone } ?: "Customer select karein", {}, readOnly = true, label = { Text("CUSTOMER") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                                ExposedDropdownMenu(customerMenu, { customerMenu = false }) {
+                                    customers.forEach { c -> DropdownMenuItem(text = { Column { Text(c.name); Text(c.phone, style = MaterialTheme.typography.bodySmall) } }, onClick = { customerId = c.id; customerMenu = false }) }
+                                }
+                            }
+                        }
+                        if (payment == "CASH") item {
+                            OutlinedTextField(paid, { paid = it.filter { ch -> ch.isDigit() || ch == '.' } }, Modifier.fillMaxWidth(), label = { Text("Amount received now (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                        }
+                        item {
+                            OutlinedTextField(discount, { discount = it.filter { ch -> ch.isDigit() || ch == '.' } }, Modifier.fillMaxWidth(), label = { Text("Discount ki raqam (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note likhein...") }, minLines = 2)
+                        }
+                        item {
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            Text("Unpaid amount is added to the selected customer's balance. Purchase cost and profit remain private.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("KULL RAQAM", style = MaterialTheme.typography.labelMedium); Text(money(total), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+                        Button(onClick = {
+                            val problem = when {
+                                cart.isEmpty() -> "Add at least one item."
+                                discountPaisa < 0 || discountPaisa > subtotal -> "Discount cannot exceed subtotal."
+                                payment == "UDHAAR" && customerId == null -> "Select a customer for Udhaar."
+                                payment == "CASH" && (paidPaisa < 0 || paidPaisa > total) -> "Received amount cannot exceed total."
+                                else -> null
+                            }
+                            if (problem != null) error = problem else {
+                                val parts = if (payment == "CASH" && paidPaisa > 0) listOf(PaymentPart(paidPaisa, "CASH")) else emptyList()
+                                onComplete(customerId, cart.toList(), note, discount, if (payment == "CASH") paid.ifBlank { (total / 100.0).toString() } else "0", payment, parts)
+                            }
+                        }, enabled = cart.isNotEmpty() && discountPaisa in 0..subtotal && (payment != "UDHAAR" || customerId != null) && (payment != "CASH" || paidPaisa in 0..total)) { Text("Sale confirm karein ✓") }
                     }
                 }
-                val billPreview = cart.sumOf { line ->
-                    if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else {
-                        val p = products.firstOrNull { it.id == line.productId }
-                        p?.let { SaleQuantityCalculator.gramsToAmount(line.quantity.toInt(), it.ratePaisaPerKg) } ?: 0L
-                    }
-                }
-                HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Bill total", fontWeight = FontWeight.Bold)
-                    Text(money(billPreview), fontWeight = FontWeight.Bold)
-                }
             }
-            OutlinedTextField(discountText, { discountText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Discount (Rs, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(paidText, { paidText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Amount received now (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("First payment method", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("CASH", "BANK", "EASYPAISA", "JAZZCASH").forEach { method ->
-                    FilterChip(selected = paymentMethod == method, onClick = { paymentMethod = method }, label = { Text(method) })
-                }
-            }
-            OutlinedTextField(secondPaymentAmount, { secondPaymentAmount = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Second payment amount (optional, Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Second payment method", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("CASH", "BANK", "EASYPAISA", "JAZZCASH").forEach { method ->
-                    FilterChip(selected = secondPaymentMethod == method, onClick = { secondPaymentMethod = method }, label = { Text(method) })
-                }
-            }
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Unpaid amount is added to the selected customer's balance. Purchase cost and profit remain private.", style = MaterialTheme.typography.bodySmall)
-        } },
-        confirmButton = {
-            TextButton(onClick = {
-                val totalPaid = if (paidText.isBlank()) 0L else MoneyParser.rupeesToPaisa(paidText)
-                val second = if (secondPaymentAmount.isBlank()) 0L else MoneyParser.rupeesToPaisa(secondPaymentAmount)
-                val first = totalPaid - second
-                val parts = buildList {
-                    if (first > 0) add(PaymentPart(first, paymentMethod))
-                    if (second > 0) add(PaymentPart(second, secondPaymentMethod))
-                }
-                onComplete(customerId, cart.toList(), notes, discountText, paidText, paymentMethod, parts)
-            }, enabled = cart.isNotEmpty() && (discountText.isBlank() || discountText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (paidText.isBlank() || paidText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (secondPaymentAmount.isBlank() || secondPaymentAmount.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && runCatching { MoneyParser.rupeesToPaisa(secondPaymentAmount.ifBlank { "0" }) <= MoneyParser.rupeesToPaisa(paidText.ifBlank { "0" }) }.getOrDefault(false)) { Text("Save sale") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        }
+    }
+    if (showAddProduct) {
+        AlertDialog(onDismissRequest = { showAddProduct = false }, title = { Text("Naya item add karein") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(newName, { newName = it }, label = { Text("Item name") }, singleLine = true)
+                OutlinedTextField(newRate, { newRate = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Selling rate per kg (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Text("Purchase cost is private. Set it later in Products.", style = MaterialTheme.typography.bodySmall)
+            } },
+            confirmButton = { TextButton(onClick = {
+                val updated = onAddProduct(newName, newRate)
+                catalog.clear(); catalog.addAll(updated)
+                catalog.lastOrNull { it.name.equals(newName.trim(), true) }?.let { selectedProductId = it.id }
+                newName = ""; newRate = ""; showAddProduct = false; tab = 0
+            }, enabled = newName.isNotBlank() && runCatching { MoneyParser.rupeesToPaisa(newRate) > 0 }.getOrDefault(false)) { Text("Add item") } },
+            dismissButton = { TextButton(onClick = { showAddProduct = false }) { Text("Cancel") } }
+        )
+    }
 }
+
 private fun SalesServiceAmountPreview(amount: String, ratePaisaPerKg: Long): Int =
     SaleQuantityCalculator.amountToGrams(MoneyParser.rupeesToPaisa(amount), ratePaisaPerKg)
