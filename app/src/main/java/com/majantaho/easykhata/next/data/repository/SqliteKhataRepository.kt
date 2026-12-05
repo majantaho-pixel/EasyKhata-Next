@@ -10,7 +10,17 @@ class SqliteKhataRepository(private val database: KhataDatabase) : KhataReposito
     override fun products() = database.products()
     override fun saveProduct(id: Long?, name: String, ratePaisaPerKg: Long, costPaisaPerKg: Long) =
         database.saveProduct(id, name, ratePaisaPerKg, costPaisaPerKg)
-    override fun deactivateProduct(id: Long) = database.deactivateProduct(id)
+    override fun deactivateProduct(id: Long) = database.trash("PRODUCT", id)
+    override fun cashbook() = database.cashbook()
+    override fun addCashbook(type: String, title: String, category: String, amountPaisa: Long, method: String) = database.addCashbook(type,title,category,amountPaisa,method)
+    override fun purchases() = database.purchases()
+    override fun addPurchase(supplier: String, productName: String, grams: Int, totalPaisa: Long, paidPaisa: Long, method: String, notes: String) = database.addPurchase(supplier,productName,grams,totalPaisa,paidPaisa,method,notes)
+    override fun reminders() = database.reminders()
+    override fun addReminder(customerId: Long?, title: String, dueAt: String, notes: String) = database.addReminder(customerId,title,dueAt,notes)
+    override fun completeReminder(id: Long) = database.completeReminder(id)
+    override fun trash(type: String, id: Long) = database.trash(type,id)
+    override fun recycleBin() = database.recycleBin()
+    override fun restoreTrash(id: Long) = database.restoreTrash(id)
     override fun addLedger(customerId: Long, title: String, amountPaisa: Long, type: String) =
         database.addLedger(customerId, title, amountPaisa, type)
     override fun ledger(customerId: Long) = database.ledger(customerId)

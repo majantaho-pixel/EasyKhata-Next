@@ -19,8 +19,12 @@ data class PaymentPart(val amountPaisa: Long, val method: String)
 data class PaymentRecord(val id: Long, val saleId: Long?, val amountPaisa: Long, val method: String, val kind: String, val createdAt: String, val reversedPaymentId: Long?)
 data class LedgerRecord(val id: Long, val title: String, val amountPaisa: Long, val type: String, val createdAt: String, val receiptNo: String?)
 data class MonthlyReport(val grossPaisa: Long, val returnsPaisa: Long, val netSalesPaisa: Long, val grossCostPaisa: Long, val returnedCostPaisa: Long, val netCostPaisa: Long, val profitPaisa: Long)
+data class CashbookRecord(val id: Long, val type: String, val title: String, val category: String, val amountPaisa: Long, val method: String, val createdAt: String)
+data class PurchaseRecord(val id: Long, val supplier: String, val productName: String, val grams: Int, val totalPaisa: Long, val paidPaisa: Long, val method: String, val createdAt: String)
+data class ReminderRecord(val id: Long, val customerId: Long?, val customerName: String, val title: String, val dueAt: String, val notes: String, val status: String)
+data class RecycleRecord(val id: Long, val entityType: String, val entityId: Long, val label: String, val deletedAt: String)
 
-class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next_local.db", null, 3) {
+class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next_local.db", null, 4) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -34,6 +38,12 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         db.execSQL("CREATE TABLE payment_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,customer_id INTEGER,amount_paisa INTEGER NOT NULL CHECK(amount_paisa>0),method TEXT NOT NULL,kind TEXT NOT NULL,created_at TEXT NOT NULL,reverses_payment_id INTEGER UNIQUE,FOREIGN KEY(sale_id) REFERENCES sales(id),FOREIGN KEY(customer_id) REFERENCES customers(id),FOREIGN KEY(reverses_payment_id) REFERENCES payment_transactions(id))")
         db.execSQL("CREATE INDEX idx_payments_customer ON payment_transactions(customer_id,created_at)")
         db.execSQL("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE purchases(id INTEGER PRIMARY KEY AUTOINCREMENT,supplier TEXT NOT NULL,product_name TEXT NOT NULL,grams INTEGER NOT NULL CHECK(grams>0),total_paisa INTEGER NOT NULL CHECK(total_paisa>0),paid_paisa INTEGER NOT NULL DEFAULT 0 CHECK(paid_paisa>=0 AND paid_paisa<=total_paisa),payment_method TEXT NOT NULL,created_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',deleted_at TEXT)")
+        db.execSQL("CREATE TABLE cashbook_entries(id INTEGER PRIMARY KEY AUTOINCREMENT,type TEXT NOT NULL CHECK(type IN ('INCOME','EXPENSE')),title TEXT NOT NULL,category TEXT NOT NULL,amount_paisa INTEGER NOT NULL CHECK(amount_paisa>0),method TEXT NOT NULL,created_at TEXT NOT NULL,purchase_id INTEGER UNIQUE,deleted_at TEXT,FOREIGN KEY(purchase_id) REFERENCES purchases(id))")
+        db.execSQL("CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER,title TEXT NOT NULL,due_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'OPEN',created_at TEXT NOT NULL,deleted_at TEXT,FOREIGN KEY(customer_id) REFERENCES customers(id))")
+        db.execSQL("CREATE TABLE recycle_bin(id INTEGER PRIMARY KEY AUTOINCREMENT,entity_type TEXT NOT NULL,entity_id INTEGER NOT NULL,label TEXT NOT NULL,deleted_at TEXT NOT NULL,UNIQUE(entity_type,entity_id))")
+        db.execSQL("CREATE INDEX idx_cashbook_date ON cashbook_entries(created_at)")
+        db.execSQL("CREATE INDEX idx_reminders_due ON reminders(due_at,status)")
         db.execSQL("CREATE INDEX idx_ledger_customer ON ledger(customer_id,created_at)")
         db.execSQL("CREATE INDEX idx_sales_date ON sales(created_at)")
         db.execSQL("CREATE INDEX idx_sale_items_sale ON sale_items(sale_id)")
@@ -55,6 +65,15 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             db.execSQL("CREATE INDEX idx_payments_customer ON payment_transactions(customer_id,created_at)")
             db.execSQL("INSERT INTO payment_transactions(sale_id,customer_id,amount_paisa,method,kind,created_at) SELECT id,customer_id,paid_paisa,payment_method,'SALE_PAYMENT',created_at FROM sales WHERE paid_paisa>0")
             version = 3
+        }
+        if (version < 4) {
+        db.execSQL("CREATE TABLE purchases(id INTEGER PRIMARY KEY AUTOINCREMENT,supplier TEXT NOT NULL,product_name TEXT NOT NULL,grams INTEGER NOT NULL CHECK(grams>0),total_paisa INTEGER NOT NULL CHECK(total_paisa>0),paid_paisa INTEGER NOT NULL DEFAULT 0 CHECK(paid_paisa>=0 AND paid_paisa<=total_paisa),payment_method TEXT NOT NULL,created_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',deleted_at TEXT)")
+        db.execSQL("CREATE TABLE cashbook_entries(id INTEGER PRIMARY KEY AUTOINCREMENT,type TEXT NOT NULL CHECK(type IN ('INCOME','EXPENSE')),title TEXT NOT NULL,category TEXT NOT NULL,amount_paisa INTEGER NOT NULL CHECK(amount_paisa>0),method TEXT NOT NULL,created_at TEXT NOT NULL,purchase_id INTEGER UNIQUE,deleted_at TEXT,FOREIGN KEY(purchase_id) REFERENCES purchases(id))")
+        db.execSQL("CREATE TABLE reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,customer_id INTEGER,title TEXT NOT NULL,due_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'OPEN',created_at TEXT NOT NULL,deleted_at TEXT,FOREIGN KEY(customer_id) REFERENCES customers(id))")
+        db.execSQL("CREATE TABLE recycle_bin(id INTEGER PRIMARY KEY AUTOINCREMENT,entity_type TEXT NOT NULL,entity_id INTEGER NOT NULL,label TEXT NOT NULL,deleted_at TEXT NOT NULL,UNIQUE(entity_type,entity_id))")
+        db.execSQL("CREATE INDEX idx_cashbook_date ON cashbook_entries(created_at)")
+        db.execSQL("CREATE INDEX idx_reminders_due ON reminders(due_at,status)")
+            version = 4
         }
         if (version != newVersion) throw IllegalStateException("Missing database migration from $version to $newVersion")
     }
@@ -299,6 +318,87 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         val reversedCost=db.rawQuery("SELECT COALESCE(SUM(r.cost_paisa),0) FROM sale_returns r WHERE substr(r.created_at,1,7)=?",arrayOf(month)).use { it.moveToFirst(); it.getLong(0) }
         val netCost=grossCost-reversedCost
         return MonthlyReport(gross,returned,gross-returned,grossCost,reversedCost,netCost,gross-returned-netCost)
+    }
+
+
+    fun addCashbook(type: String, title: String, category: String, amountPaisa: Long, method: String) {
+        require(type in setOf("INCOME","EXPENSE") && title.isNotBlank() && amountPaisa > 0)
+        require(method in setOf("CASH","BANK","EASYPAISA","JAZZCASH","OTHER"))
+        writableDatabase.insertOrThrow("cashbook_entries",null,ContentValues().apply {
+            put("type",type); put("title",title.trim()); put("category",category.trim()); put("amount_paisa",amountPaisa); put("method",method); put("created_at",now())
+        })
+    }
+    fun cashbook(): List<CashbookRecord> {
+        val rows=mutableListOf<CashbookRecord>()
+        readableDatabase.rawQuery("SELECT id,type,title,category,amount_paisa,method,created_at FROM cashbook_entries WHERE deleted_at IS NULL ORDER BY id DESC",null).use {
+            while(it.moveToNext()) rows += CashbookRecord(it.getLong(0),it.getString(1),it.getString(2),it.getString(3),it.getLong(4),it.getString(5),it.getString(6))
+        }; return rows
+    }
+    fun addPurchase(supplier: String, productName: String, grams: Int, totalPaisa: Long, paidPaisa: Long, method: String, notes: String) {
+        require(productName.isNotBlank() && grams > 0 && totalPaisa > 0 && paidPaisa in 0..totalPaisa)
+        require(method in setOf("CASH","BANK","EASYPAISA","JAZZCASH","OTHER"))
+        val db=writableDatabase; db.beginTransaction()
+        try {
+            val stamp=now()
+            val id=db.insertOrThrow("purchases",null,ContentValues().apply { put("supplier",supplier.trim()); put("product_name",productName.trim()); put("grams",grams); put("total_paisa",totalPaisa); put("paid_paisa",paidPaisa); put("payment_method",method); put("created_at",stamp); put("notes",notes.trim()) })
+            if(paidPaisa>0) db.insertOrThrow("cashbook_entries",null,ContentValues().apply { put("type","EXPENSE"); put("title","Purchase: $productName"); put("category","Stock purchase"); put("amount_paisa",paidPaisa); put("method",method); put("created_at",stamp); put("purchase_id",id) })
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun purchases(): List<PurchaseRecord> {
+        val rows=mutableListOf<PurchaseRecord>()
+        readableDatabase.rawQuery("SELECT id,supplier,product_name,grams,total_paisa,paid_paisa,payment_method,created_at FROM purchases WHERE deleted_at IS NULL ORDER BY id DESC",null).use {
+            while(it.moveToNext()) rows += PurchaseRecord(it.getLong(0),it.getString(1),it.getString(2),it.getInt(3),it.getLong(4),it.getLong(5),it.getString(6),it.getString(7))
+        }; return rows
+    }
+    fun addReminder(customerId: Long?, title: String, dueAt: String, notes: String) {
+        require(title.isNotBlank() && dueAt.isNotBlank())
+        writableDatabase.insertOrThrow("reminders",null,ContentValues().apply { if(customerId==null) putNull("customer_id") else put("customer_id",customerId); put("title",title.trim()); put("due_at",dueAt.trim()); put("notes",notes.trim()); put("created_at",now()) })
+    }
+    fun reminders(): List<ReminderRecord> {
+        val rows=mutableListOf<ReminderRecord>()
+        readableDatabase.rawQuery("SELECT r.id,r.customer_id,COALESCE(c.name,''),r.title,r.due_at,r.notes,r.status FROM reminders r LEFT JOIN customers c ON c.id=r.customer_id WHERE r.deleted_at IS NULL ORDER BY CASE r.status WHEN 'OPEN' THEN 0 ELSE 1 END,r.due_at",null).use {
+            while(it.moveToNext()) rows += ReminderRecord(it.getLong(0),if(it.isNull(1)) null else it.getLong(1),it.getString(2),it.getString(3),it.getString(4),it.getString(5),it.getString(6))
+        }; return rows
+    }
+    fun completeReminder(id: Long) { writableDatabase.execSQL("UPDATE reminders SET status='DONE' WHERE id=? AND deleted_at IS NULL",arrayOf(id)) }
+    fun trash(type: String, id: Long) {
+        require(type in setOf("PRODUCT","PURCHASE","CASHBOOK","REMINDER"))
+        val db=writableDatabase; db.beginTransaction()
+        try {
+            val table=when(type){"PRODUCT"->"products";"PURCHASE"->"purchases";"CASHBOOK"->"cashbook_entries";else->"reminders"}
+            val labelColumn=when(type){"PRODUCT"->"name";"PURCHASE"->"product_name";"CASHBOOK"->"title";else->"title"}
+            val label=db.rawQuery("SELECT $labelColumn FROM $table WHERE id=?",arrayOf(id.toString())).use { if(!it.moveToFirst()) throw IllegalArgumentException("Record not found"); it.getString(0) }
+            val stamp=now()
+            if(type=="PRODUCT") db.execSQL("UPDATE products SET active=0 WHERE id=?",arrayOf(id)) else {
+                db.execSQL("UPDATE $table SET deleted_at=? WHERE id=?",arrayOf(stamp,id))
+                if(type=="PURCHASE") db.execSQL("UPDATE cashbook_entries SET deleted_at=? WHERE purchase_id=?",arrayOf(stamp,id))
+            }
+            db.insertWithOnConflict("recycle_bin",null,ContentValues().apply { put("entity_type",type); put("entity_id",id); put("label",label); put("deleted_at",stamp) },SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun recycleBin(): List<RecycleRecord> {
+        val rows=mutableListOf<RecycleRecord>()
+        readableDatabase.rawQuery("SELECT id,entity_type,entity_id,label,deleted_at FROM recycle_bin ORDER BY id DESC",null).use {
+            while(it.moveToNext()) rows += RecycleRecord(it.getLong(0),it.getString(1),it.getLong(2),it.getString(3),it.getString(4))
+        }; return rows
+    }
+    fun restoreTrash(id: Long) {
+        val db=writableDatabase; db.beginTransaction()
+        try {
+            var type=""; var entityId=0L
+            db.rawQuery("SELECT entity_type,entity_id FROM recycle_bin WHERE id=?",arrayOf(id.toString())).use { if(!it.moveToFirst()) throw IllegalArgumentException("Recycle-bin item not found"); type=it.getString(0); entityId=it.getLong(1) }
+            when(type) {
+                "PRODUCT" -> db.execSQL("UPDATE products SET active=1 WHERE id=?",arrayOf(entityId))
+                "PURCHASE" -> { db.execSQL("UPDATE purchases SET deleted_at=NULL WHERE id=?",arrayOf(entityId)); db.execSQL("UPDATE cashbook_entries SET deleted_at=NULL WHERE purchase_id=? AND id NOT IN (SELECT entity_id FROM recycle_bin WHERE entity_type='CASHBOOK')",arrayOf(entityId)) }
+                "CASHBOOK" -> db.execSQL("UPDATE cashbook_entries SET deleted_at=NULL WHERE id=?",arrayOf(entityId))
+                "REMINDER" -> db.execSQL("UPDATE reminders SET deleted_at=NULL WHERE id=?",arrayOf(entityId))
+                else -> throw IllegalArgumentException("Unsupported recycle-bin item")
+            }
+            db.delete("recycle_bin","id=?",arrayOf(id.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun setting(key: String, fallback: String): String = readableDatabase.rawQuery("SELECT value FROM app_settings WHERE key=?",arrayOf(key)).use { if(it.moveToFirst()) it.getString(0) else fallback }

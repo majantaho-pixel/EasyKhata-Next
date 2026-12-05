@@ -105,6 +105,19 @@ class SalesService(private val repository: KhataRepository) {
     fun calculateWeight(amountPaisa: Long, ratePaisaPerKg: Long) = repository.amountToGrams(amountPaisa, ratePaisaPerKg)
 }
 
+class BusinessToolsService(private val repository: KhataRepository) {
+    fun cashbook() = repository.cashbook()
+    fun addCashbook(type: String, title: String, category: String, amountPaisa: Long, method: String) = repository.addCashbook(type,title,category,amountPaisa,method)
+    fun purchases() = repository.purchases()
+    fun addPurchase(supplier: String, productName: String, grams: Int, totalPaisa: Long, paidPaisa: Long, method: String, notes: String) = repository.addPurchase(supplier,productName,grams,totalPaisa,paidPaisa,method,notes)
+    fun reminders() = repository.reminders()
+    fun addReminder(customerId: Long?, title: String, dueAt: String, notes: String) = repository.addReminder(customerId,title,dueAt,notes)
+    fun completeReminder(id: Long) = repository.completeReminder(id)
+    fun trash(type: String, id: Long) = repository.trash(type,id)
+    fun recycleBin() = repository.recycleBin()
+    fun restore(id: Long) = repository.restoreTrash(id)
+}
+
 class ReportService(private val repository: KhataRepository) {
     fun monthly(month: String): MonthlyReport {
         require(Regex("^\\d{4}-(0[1-9]|1[0-2])$").matches(month)) { "Month must use YYYY-MM format" }

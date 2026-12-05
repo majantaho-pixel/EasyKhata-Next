@@ -18,6 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -33,7 +36,7 @@ import java.util.Locale
 
 private enum class Screen(val label: String) {
     HOME("Overview"), CUSTOMERS("Customers"), PRODUCTS("Products"),
-    SALES("Sales"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings")
+    SALES("Sales"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings"), TOOLS("Tools"), CASHBOOK("Cashbook"), PURCHASES("Purchases"), REMINDERS("Reminders"), RECYCLE("Recycle bin")
 }
 private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
 private fun money(paisa: Long): String = "Rs " + String.format(Locale.US, "%,.2f", paisa / 100.0)
@@ -83,6 +86,11 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val settings = remember(repository) { SettingsService(repository) }
     val ownerSecurity = remember(settings) { OwnerSecurity(settings) }
     var ownerUnlocked by remember { mutableStateOf(false) }
+    var appLanguage by remember { mutableStateOf(settings.get("language", "en")) }
+    val businessTools = remember(repository) { BusinessToolsService(repository) }
+    var showCashbookDialog by remember { mutableStateOf(false) }
+    var showPurchaseDialog by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var selectedCustomer by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -103,10 +111,11 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     val month = remember(refresh) { todayMonth() }
     val report = remember(refresh) { reports.monthly(month) }
 
+    CompositionLocalProvider(LocalLayoutDirection provides if (appLanguage == "ur") LayoutDirection.Rtl else LayoutDirection.Ltr) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(selected?.name ?: "Easy Khata Next", fontWeight = FontWeight.SemiBold) },
+                title = { Text(selected?.name ?: if (appLanguage == "ur") "آسان کھاتہ" else "Easy Khata Next", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     if (selectedCustomer != null) IconButton(onClick = { selectedCustomer = null; screen = Screen.CUSTOMERS }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
@@ -124,10 +133,10 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         },
         bottomBar = {
             NavigationBar {
-                listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.RETURNS, Screen.REPORTS, Screen.SETTINGS).forEach { item ->
+                listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.RETURNS, Screen.REPORTS, Screen.TOOLS, Screen.SETTINGS).forEach { item ->
                     NavigationBarItem(
                         selected = screen == item && selectedCustomer == null,
-                        onClick = { if (screen in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS) && item !in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS)) ownerUnlocked = false; screen = item; selectedCustomer = null },
+                        onClick = { if (screen in ownerScreens() && item !in ownerScreens()) ownerUnlocked = false; screen = item; selectedCustomer = null },
                         icon = {
                             Icon(when (item) {
                                 Screen.HOME -> Icons.Default.Dashboard
@@ -137,9 +146,14 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                                 Screen.RETURNS -> Icons.Default.AssignmentReturn
                                 Screen.REPORTS -> Icons.Default.Analytics
                                 Screen.SETTINGS -> Icons.Default.Settings
+                                Screen.TOOLS -> Icons.Default.Build
+                                Screen.CASHBOOK -> Icons.Default.AccountBalanceWallet
+                                Screen.PURCHASES -> Icons.Default.ShoppingCart
+                                Screen.REMINDERS -> Icons.Default.Notifications
+                                Screen.RECYCLE -> Icons.Default.Delete
                             }, contentDescription = item.label)
                         },
-                        label = { Text(item.label, maxLines = 1) }
+                        label = { Text(screenLabel(item, appLanguage), maxLines = 1) }
                     )
                 }
             }
@@ -154,7 +168,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (screen in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS) && !ownerUnlocked) {
+            if (screen in ownerScreens() && !ownerUnlocked) {
                 OwnerAccessScreen(ownerSecurity, onUnlocked = { ownerUnlocked = true }, onCancel = { screen = Screen.HOME })
             } else if (selectedCustomer != null && selected != null) {
                 CustomerAccount(selected, ledger.history(selected.id), sales.paymentHistory(selected.id), onAdd = { showLedgerDialog = true }, onSettle = { showSettlementDialog = true }, onReversePayment = { reversingPaymentId = it }, onShare = { runCatching { OfflineSharingBackup.createCustomerStatement(context, selected, ledger.history(selected.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share customer statement") }.onFailure { backupMessage = it.message } })
@@ -167,10 +181,19 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                 Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
                 Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
-                Screen.SETTINGS -> SettingsScreen(settings, onChooseFolder = { folderPicker.launch(null) }, onChangePin = { showChangePin = true }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
+                Screen.TOOLS -> BusinessToolsMenu(appLanguage, onCashbook = { screen = Screen.CASHBOOK }, onPurchases = { screen = Screen.PURCHASES }, onReminders = { screen = Screen.REMINDERS }, onRecycle = { screen = Screen.RECYCLE })
+                Screen.CASHBOOK -> CashbookScreen(businessTools.cashbook(), appLanguage, onAdd = { showCashbookDialog = true }, onDelete = { id -> runCatching { businessTools.trash("CASHBOOK", id); refresh++ }.onFailure { message = it.message } })
+                Screen.PURCHASES -> PurchasesScreen(businessTools.purchases(), appLanguage, onAdd = { showPurchaseDialog = true }, onDelete = { id -> runCatching { businessTools.trash("PURCHASE", id); refresh++ }.onFailure { message = it.message } })
+                Screen.REMINDERS -> RemindersScreen(businessTools.reminders(), appLanguage, onAdd = { showReminderDialog = true }, onDone = { id -> businessTools.completeReminder(id); refresh++ }, onDelete = { id -> businessTools.trash("REMINDER", id); refresh++ })
+                Screen.RECYCLE -> RecycleScreen(businessTools.recycleBin(), appLanguage, onRestore = { id -> runCatching { businessTools.restore(id); refresh++ }.onFailure { message = it.message } })
+                Screen.SETTINGS -> SettingsScreen(settings, appLanguage, onLanguageChange = { appLanguage = it; settings.put("language", it) }, onChooseFolder = { folderPicker.launch(null) }, onChangePin = { showChangePin = true }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
             }
         }
     }
+
+    if (showCashbookDialog) CashbookDialog(onDismiss = { showCashbookDialog = false }, onSave = { type,title,category,amount,method -> runCatching { businessTools.addCashbook(type,title,category,MoneyParser.rupeesToPaisa(amount),method); refresh++; showCashbookDialog=false }.onFailure { message=it.message } })
+    if (showPurchaseDialog) PurchaseDialog(onDismiss = { showPurchaseDialog=false }, onSave = { supplier,name,grams,total,paid,method,notes -> runCatching { businessTools.addPurchase(supplier,name,grams,total,paid,method,notes); refresh++; showPurchaseDialog=false }.onFailure { message=it.message } })
+    if (showReminderDialog) ReminderDialog(customerRows, onDismiss = { showReminderDialog=false }, onSave = { customerId,title,due,notes -> runCatching { businessTools.addReminder(customerId,title,due,notes); refresh++; showReminderDialog=false }.onFailure { message=it.message } })
 
     if (showChangePin) ChangeOwnerPinDialog(ownerSecurity, onDismiss = { showChangePin = false }, onChanged = { showChangePin = false; message = "Owner PIN changed successfully" })
 
@@ -235,6 +258,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     message?.let { text ->
         AlertDialog(onDismissRequest = { message = null }, title = { Text("Easy Khata") }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } })
+    }
     }
 }
 
@@ -396,22 +420,161 @@ private fun Metric(label: String, value: Long, strong: Boolean = false) {
     }
 }
 @Composable
-private fun SettingsScreen(settings: SettingsService, onChooseFolder: () -> Unit, onChangePin: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
+private fun BusinessToolsMenu(language: String, onCashbook: () -> Unit, onPurchases: () -> Unit, onReminders: () -> Unit, onRecycle: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if(language=="ur") "کاروباری ٹولز" else "Business tools", style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold)
+        listOf(
+            Triple(if(language=="ur") "کیش بک" else "Cashbook","Track income and expenses",onCashbook),
+            Triple(if(language=="ur") "خریداری" else "Purchases","Record stock purchases and supplier payments",onPurchases),
+            Triple(if(language=="ur") "یاددہانیاں" else "Reminders","Schedule customer follow-ups",onReminders),
+            Triple(if(language=="ur") "ری سائیکل بن" else "Recycle bin","Restore archived records",onRecycle)
+        ).forEach { (title,subtitle,action) ->
+            Card(modifier=Modifier.fillMaxWidth().clickable(onClick=action)) {
+                ListItem(headlineContent={Text(title)}, supportingContent={Text(subtitle)}, trailingContent={Icon(Icons.Default.ChevronRight,null)})
+            }
+        }
+        Text(if(language=="ur") "یہ تمام ریکارڈ اسی فون کے مقامی ڈیٹا بیس میں محفوظ ہوتے ہیں۔" else "These records are stored in this device's local database.", style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CashbookScreen(rows: List<CashbookRecord>, language: String, onAdd: () -> Unit, onDelete: (Long) -> Unit) {
+    val income=rows.filter{it.type=="INCOME"}.sumOf{it.amountPaisa}
+    val expense=rows.filter{it.type=="EXPENSE"}.sumOf{it.amountPaisa}
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) { Text(if(language=="ur") "کیش بک" else "Cashbook",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f)); Button(onClick=onAdd){Text(if(language=="ur") "اندراج +" else "Add entry")} }
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            SummaryCard(if(language=="ur") "آمدن" else "Income",money(income),Modifier.weight(1f), onClick = {})
+            SummaryCard(if(language=="ur") "اخراجات" else "Expenses",money(expense),Modifier.weight(1f), onClick = {})
+        }
+        SummaryCard(if(language=="ur") "خالص کیش" else "Net cash movement",money(income-expense),Modifier.fillMaxWidth(), onClick = {})
+        if(rows.isEmpty()) EmptyState("No cashbook entries","Record business income and expenses here.")
+        else LazyColumn(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            items(rows,key={it.id}) { row ->
+                ListItem(headlineContent={Text(row.title)}, supportingContent={Text("${row.category} • ${row.method} • ${row.createdAt}")}, trailingContent={
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        Text((if(row.type=="INCOME") "+" else "−")+money(row.amountPaisa),color=if(row.type=="INCOME") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        IconButton(onClick={onDelete(row.id)}){Icon(Icons.Default.Delete,"Move to recycle bin")}
+                    }
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PurchasesScreen(rows: List<PurchaseRecord>, language: String, onAdd: () -> Unit, onDelete: (Long) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(language=="ur") "خریداری" else "Purchases",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Button(onClick=onAdd){Text(if(language=="ur") "نئی خرید +" else "New purchase")}}
+        if(rows.isEmpty()) EmptyState("No purchases","Record supplier and stock purchases here.")
+        else LazyColumn {
+            items(rows,key={it.id}) { row ->
+                ListItem(headlineContent={Text(row.productName)}, supportingContent={Text("${row.supplier.ifBlank{"Supplier not set"}} • ${row.grams} g • ${row.createdAt} • Paid ${money(row.paidPaisa)}")}, trailingContent={
+                    Column(horizontalAlignment=Alignment.End){Text(money(row.totalPaisa));IconButton(onClick={onDelete(row.id)}){Icon(Icons.Default.Delete,"Move to recycle bin")}}
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemindersScreen(rows: List<ReminderRecord>, language: String, onAdd: () -> Unit, onDone: (Long) -> Unit, onDelete: (Long) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically){Text(if(language=="ur") "یاددہانیاں" else "Reminders",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Button(onClick=onAdd){Text(if(language=="ur") "نئی یاددہانی +" else "New reminder")}}
+        if(rows.isEmpty()) EmptyState("No reminders","Create a follow-up reminder for a customer.")
+        else LazyColumn {
+            items(rows,key={it.id}) { row ->
+                ListItem(headlineContent={Text(row.title)},supportingContent={Text(listOf(row.customerName,row.dueAt,row.notes).filter{it.isNotBlank()}.joinToString(" • "))},trailingContent={
+                    Column(horizontalAlignment=Alignment.End){
+                        Text(row.status)
+                        if(row.status=="OPEN") TextButton(onClick={onDone(row.id)}){Text("Done")}
+                        IconButton(onClick={onDelete(row.id)}){Icon(Icons.Default.Delete,"Move to recycle bin")}
+                    }
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecycleScreen(rows: List<RecycleRecord>, language: String, onRestore: (Long) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Text(if(language=="ur") "ری سائیکل بن" else "Recycle bin",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Text(if(language=="ur") "ریکارڈ مستقل حذف نہیں ہوتے؛ انہیں واپس بحال کیا جا سکتا ہے۔" else "Archived records remain recoverable and are not permanently deleted.",style=MaterialTheme.typography.bodySmall)
+        if(rows.isEmpty()) EmptyState("Recycle bin is empty","Archived products, purchases, cashbook entries and reminders will appear here.")
+        else LazyColumn {
+            items(rows,key={it.id}) { row ->
+                ListItem(headlineContent={Text(row.label)},supportingContent={Text("${row.entityType} • ${row.deletedAt}")},trailingContent={TextButton(onClick={onRestore(row.id)}){Text(if(language=="ur") "بحال کریں" else "Restore")}})
+            }
+        }
+    }
+}
+
+@Composable
+private fun CashbookDialog(onDismiss: () -> Unit, onSave: (String,String,String,String,String) -> Unit) {
+    var type by remember{mutableStateOf("INCOME")}; var title by remember{mutableStateOf("")}; var category by remember{mutableStateOf("")}; var amount by remember{mutableStateOf("")}; var method by remember{mutableStateOf("CASH")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Cashbook entry")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Row { FilterChip(type=="INCOME",{type="INCOME"},label={Text("Income")}); Spacer(Modifier.width(8.dp)); FilterChip(type=="EXPENSE",{type="EXPENSE"},label={Text("Expense")}) }
+        OutlinedTextField(title,{title=it},label={Text("Description")},singleLine=true)
+        OutlinedTextField(category,{category=it},label={Text("Category")},singleLine=true)
+        OutlinedTextField(amount,{amount=it.filter{c->c.isDigit()||c=='.'}},label={Text("Amount (Rs)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+        Row { listOf("CASH","BANK","EASYPAISA","JAZZCASH").forEach{m->FilterChip(method==m,{method=m},label={Text(m)})} }
+    }},confirmButton={TextButton(onClick={onSave(type,title,category,amount,method)},enabled=title.isNotBlank()&&runCatching{MoneyParser.rupeesToPaisa(amount)>0}.getOrDefault(false)){Text("Save")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+}
+
+@Composable
+private fun PurchaseDialog(onDismiss: () -> Unit, onSave: (String,String,Int,String,String,String,String) -> Unit) {
+    var supplier by remember{mutableStateOf("")}; var product by remember{mutableStateOf("")}; var grams by remember{mutableStateOf("")}; var total by remember{mutableStateOf("")}; var paid by remember{mutableStateOf("")}; var method by remember{mutableStateOf("CASH")}; var notes by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Record purchase")},text={Column(verticalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.heightIn(max=520.dp)){
+        OutlinedTextField(supplier,{supplier=it},label={Text("Supplier")},singleLine=true)
+        OutlinedTextField(product,{product=it},label={Text("Product / stock item")},singleLine=true)
+        OutlinedTextField(grams,{grams=it.filter(Char::isDigit)},label={Text("Quantity (grams)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+        OutlinedTextField(total,{total=it.filter{c->c.isDigit()||c=='.'}},label={Text("Purchase total (Rs)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+        OutlinedTextField(paid,{paid=it.filter{c->c.isDigit()||c=='.'}},label={Text("Paid now (Rs)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true)
+        Row { listOf("CASH","BANK","EASYPAISA","JAZZCASH").forEach{m->FilterChip(method==m,{method=m},label={Text(m)})} }
+        OutlinedTextField(notes,{notes=it},label={Text("Notes")},singleLine=true)
+    }},confirmButton={TextButton(onClick={onSave(supplier,product,grams.toInt(),total,paid.ifBlank{ "0" },method,notes)},enabled=product.isNotBlank()&&grams.toIntOrNull()?.let{it>0}==true&&runCatching{MoneyParser.rupeesToPaisa(total)>0&&MoneyParser.rupeesToPaisa(paid.ifBlank{"0"})<=MoneyParser.rupeesToPaisa(total)}.getOrDefault(false)){Text("Save purchase")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+}
+
+@Composable
+private fun ReminderDialog(customers: List<CustomerRecord>, onDismiss: () -> Unit, onSave: (Long?,String,String,String) -> Unit) {
+    var customerId by remember{mutableStateOf<Long?>(null)}; var expanded by remember{mutableStateOf(false)}; var title by remember{mutableStateOf("")}; var due by remember{mutableStateOf("")}; var notes by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("New reminder")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}){
+            OutlinedTextField(value=customers.firstOrNull{it.id==customerId}?.name?:"No customer linked",onValueChange={},readOnly=true,label={Text("Customer (optional)")},trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)},modifier=Modifier.menuAnchor().fillMaxWidth())
+            ExposedDropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+                DropdownMenuItem(text={Text("No customer linked")},onClick={customerId=null;expanded=false})
+                customers.forEach{c->DropdownMenuItem(text={Text(c.name)},onClick={customerId=c.id;expanded=false})}
+            }
+        }
+        OutlinedTextField(title,{title=it},label={Text("Reminder title")},singleLine=true)
+        OutlinedTextField(due,{due=it},label={Text("Due date/time (YYYY-MM-DD HH:mm)")},singleLine=true)
+        OutlinedTextField(notes,{notes=it},label={Text("Notes")},singleLine=true)
+    }},confirmButton={TextButton(onClick={onSave(customerId,title,due,notes)},enabled=title.isNotBlank()&&due.matches(Regex("\\d{4}-\\d{2}-\\d{2}.*"))){Text("Save")}},dismissButton={TextButton(onClick=onDismiss){Text("Cancel")}})
+}
+
+@Composable
+private fun SettingsScreen(settings: SettingsService, language: String, onLanguageChange: (String) -> Unit, onChooseFolder: () -> Unit, onChangePin: () -> Unit, onBackup: () -> Unit, onRestore: () -> Unit) {
     var businessName by remember { mutableStateOf(settings.get("business_name", "My Business")) }
     var currency by remember { mutableStateOf(settings.get("currency", "PKR")) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Owner settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        OutlinedButton(onClick = onChangePin, modifier = Modifier.fillMaxWidth()) { Text("Change owner PIN") }
-        OutlinedTextField(businessName, { businessName = it }, label = { Text("Business name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(currency, { currency = it }, label = { Text("Currency code") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text("Save settings") }
+        Text(if (language=="ur") "مالک کی ترتیبات" else "Owner settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(if (language=="ur") "زبان / Language" else "Language", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = language=="en", onClick = { onLanguageChange("en") }, label = { Text("English") })
+            FilterChip(selected = language=="ur", onClick = { onLanguageChange("ur") }, label = { Text("اردو") })
+        }
+        OutlinedButton(onClick = onChangePin, modifier = Modifier.fillMaxWidth()) { Text(if(language=="ur") "مالک کا پن تبدیل کریں" else "Change owner PIN") }
+        OutlinedTextField(businessName, { businessName = it }, label = { Text(if(language=="ur") "کاروبار کا نام" else "Business name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(currency, { currency = it }, label = { Text(if(language=="ur") "کرنسی کوڈ" else "Currency code") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text(if(language=="ur") "ترتیبات محفوظ کریں" else "Save settings") }
         HorizontalDivider()
-        Text("Storage: local device database", fontWeight = FontWeight.SemiBold)
-        Text("Offline backup folder", fontWeight = FontWeight.SemiBold)
-        Text("Select the Documents folder. The app creates EasyKhata Next/Backups automatically.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) { Text("Choose backup folder") }
-        Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Back up now") }
-        OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text("Restore from backup file") }
+        Text(if(language=="ur") "محفوظ مقام: فون کا مقامی ڈیٹا بیس" else "Storage: local device database", fontWeight = FontWeight.SemiBold)
+        Text(if(language=="ur") "آف لائن بیک اپ فولڈر" else "Offline backup folder", fontWeight = FontWeight.SemiBold)
+        Text(if(language=="ur") "Documents فولڈر منتخب کریں۔ ایپ EasyKhata Next/Backups خود بنائے گی۔" else "Select the Documents folder. The app creates EasyKhata Next/Backups automatically.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth()) { Text(if(language=="ur") "بیک اپ فولڈر منتخب کریں" else "Choose backup folder") }
+        Button(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text(if(language=="ur") "ابھی بیک اپ بنائیں" else "Back up now") }
+        OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth()) { Text(if(language=="ur") "بیک اپ فائل سے بحال کریں" else "Restore from backup file") }
         Text("Automatic backup is attempted on app launch and when the app moves to the background, if folder access remains available.", style = MaterialTheme.typography.bodySmall)
     }
 }

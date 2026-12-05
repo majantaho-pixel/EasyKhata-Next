@@ -9,6 +9,16 @@ interface KhataRepository {
     fun products(): List<ProductRecord>
     fun saveProduct(id: Long?, name: String, ratePaisaPerKg: Long, costPaisaPerKg: Long)
     fun deactivateProduct(id: Long)
+    fun cashbook(): List<CashbookRecord>
+    fun addCashbook(type: String, title: String, category: String, amountPaisa: Long, method: String)
+    fun purchases(): List<PurchaseRecord>
+    fun addPurchase(supplier: String, productName: String, grams: Int, totalPaisa: Long, paidPaisa: Long, method: String, notes: String)
+    fun reminders(): List<ReminderRecord>
+    fun addReminder(customerId: Long?, title: String, dueAt: String, notes: String)
+    fun completeReminder(id: Long)
+    fun trash(type: String, id: Long)
+    fun recycleBin(): List<RecycleRecord>
+    fun restoreTrash(id: Long)
     fun addLedger(customerId: Long, title: String, amountPaisa: Long, type: String)
     fun ledger(customerId: Long): List<LedgerRecord>
     fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long = 0, paidPaisa: Long = 0, paymentMethod: String = "CASH", paymentParts: List<PaymentPart> = emptyList()): SaleRecord
