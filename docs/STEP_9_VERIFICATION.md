@@ -13,14 +13,14 @@
 - A source-level review is not a substitute for Kotlin compilation or Android runtime validation.
 
 ## Automated checks added
-- `MoneyParserTest`: 8 unit tests covering integer-paisa conversion, whitespace, exact paisa handling, HALF_UP rounding, negative amount rejection, malformed/empty input, overflow and paisa-to-rupees formatting.
+- `MoneyParserTest`: 16 unit tests covering exact rupee/paisa parsing and formatting, malformed/negative/overflow input, exact money-to-weight and weight-to-money conversions, HALF_UP rounding and conversion overflow.
 - CI executes `testDebugUnitTest` before `assembleDebug`.
 - CI checks that the APK exists and is non-empty before uploading it.
 
 ## Verification results
-1. GitHub Actions run `47487595031`, attempt 2, on commit `ea2da0c4001eae9ec760983644765d590f654efa`: unit-test task passed, debug APK assembly passed, APK existence check passed, artifact upload passed.
-2. The workflow log reports `BUILD SUCCESSFUL` for both `testDebugUnitTest` and `assembleDebug`.
-3. Uploaded artifact: `easykhata-next-debug-apk`; artifact ID `15919207370`; ZIP size `16,183,934` bytes; SHA-256 `6003f7a30f44498b740ed7412cfe4ed197ef60215f9e5deb35a9b44bc8b2ecd6`; retention until 2026-12-19.
+1. GitHub Actions run `47488477891`, attempt 1, on commit `d428ac2cd120d63034f48580ff125b1ddbb7f6fe`: all workflow steps passed.
+2. The workflow log reports `BUILD SUCCESSFUL` for both `testDebugUnitTest` and `assembleDebug`; all 16 unit tests passed.
+3. Uploaded artifact: `easykhata-next-debug-apk`; artifact ID `15920090116`; ZIP size `16,184,543` bytes; SHA-256 `f7972488260a4c4400b4ec132a1eb6181e28e365dc45f930bec4b2625b94a79f`; retention until 2026-12-19.
 
 ## Remaining physical-device acceptance tests
 1. Install on a physical Android device and validate launch, database creation, customer CRUD, product CRUD, amount/weight sales, discounts, split payments, balance settlement, payment reversal, returns, owner PIN, monthly profit, PDF sharing, backup/restore, cashbook, purchases, reminders, recycle bin and Urdu RTL.
