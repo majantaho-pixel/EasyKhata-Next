@@ -928,6 +928,7 @@ private fun SaleDialog(
                     }
                     if (tab == 0) {
                         Column(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             ExposedDropdownMenuBox(expanded = customerMenu, onExpandedChange = { customerMenu = it }) {
                                 OutlinedTextField(product?.name ?: "Select item", {}, readOnly = true, label = { Text("Item") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
                                 ExposedDropdownMenu(customerMenu, { customerMenu = false }) {
@@ -1071,7 +1072,7 @@ private fun SaleDialog(
                         Button(onClick = {
                             val problem = when {
                                 cart.isEmpty() -> "Add at least one item."
-                                discountPaisa < 0 || discountPaisa > subtotal -> "Discount cannot exceed subtotal."
+                                discountPaisa < 0 || discountPaisa >= subtotal -> "Discount must be less than subtotal."
                                 payment == "UDHAAR" && customerId == null -> "Select a customer for Udhaar."
                                 payment == "CASH" && (paidPaisa < 0 || paidPaisa > total) -> "Received amount cannot exceed total."
                                 payment == "CASH" && paidPaisa < total && customerId == null -> "Select a customer to record the remaining balance."
@@ -1081,7 +1082,7 @@ private fun SaleDialog(
                                 val parts = if (payment == "CASH" && paidPaisa > 0) listOf(PaymentPart(paidPaisa, "CASH")) else emptyList()
                                 onComplete(customerId, cart.toList(), note, discount, if (payment == "CASH") paid.ifBlank { (total / 100.0).toString() } else "0", payment, parts)
                             }
-                        }, enabled = cart.isNotEmpty() && discountPaisa in 0..subtotal && (payment != "UDHAAR" || customerId != null) && (payment != "CASH" || (paidPaisa in 0..total && (paidPaisa == total || customerId != null)))) { Text("Sale confirm karein ✓") }
+                        }, enabled = cart.isNotEmpty() && discountPaisa in 0 until subtotal && (payment != "UDHAAR" || customerId != null) && (payment != "CASH" || (paidPaisa in 0..total && (paidPaisa == total || customerId != null)))) { Text("Sale confirm karein ✓") }
                     }
                 }
             }
