@@ -20,6 +20,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.majantaho.easykhata.next.data.KhataDatabase
+import com.majantaho.easykhata.next.data.repository.SqliteKhataRepository
+import com.majantaho.easykhata.next.domain.repository.KhataRepository
+import com.majantaho.easykhata.next.domain.usecase.CustomerService
+import com.majantaho.easykhata.next.domain.usecase.LedgerService
 
 data class Customer(val id: Long, val name: String, val phone: String, val balance: Long)
 data class Entry(val id: Long, val title: String, val amount: Long, val type: String, val date: String)
@@ -27,19 +31,21 @@ data class Entry(val id: Long, val title: String, val amount: Long, val type: St
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val db = KhataDatabase(this)
-        setContent { MaterialTheme { KhataApp(db) } }
+        val repository = SqliteKhataRepository(KhataDatabase(this))
+        setContent { MaterialTheme { KhataApp(repository) } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KhataApp(db: KhataDatabase) {
+fun KhataApp(repository: KhataRepository) {
+    val customerService = remember(repository) { CustomerService(repository) }
+    val ledgerService = remember(repository) { LedgerService(repository) }
     var refresh by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Customer?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var showEntry by remember { mutableStateOf(false) }
-    val customers = remember(refresh) { db.customers().map { Customer(it.id, it.name, it.phone, it.balancePaisa / 100) } }
+    val customers = remember(refresh) { customerService.list().map { Customer(it.id, it.name, it.phone, it.balancePaisa / 100) } }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -82,7 +88,7 @@ fun KhataApp(db: KhataDatabase) {
             }
         } else {
             val current = customers.firstOrNull { it.id == selected!!.id } ?: selected!!
-            val entries = remember(refresh, current.id) { db.ledger(current.id).map { Entry(it.id, it.title, it.amountPaisa / 100, it.type, it.createdAt) } }
+            val entries = remember(refresh, current.id) { ledgerService.history(current.id).map { Entry(it.id, it.title, it.amountPaisa / 100, it.type, it.createdAt) } }
             Column(Modifier.padding(padding).fillMaxSize().padding(16.dp)) {
                 Text("Account balance", style = MaterialTheme.typography.labelLarge)
                 Text("Rs ${current.balance}", style = MaterialTheme.typography.headlineMedium, color = if (current.balance >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -116,7 +122,7 @@ fun KhataApp(db: KhataDatabase) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (name.isNotBlank()) { db.addCustomer(name.trim(), phone.trim()); refresh++; showAdd = false }
+                    if (name.isNotBlank()) { customerService.create(name.trim(), phone.trim()); refresh++; showAdd = false }
                 }, enabled = name.isNotBlank()) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
@@ -144,7 +150,7 @@ fun KhataApp(db: KhataDatabase) {
                 TextButton(onClick = {
                     val value = amount.toLongOrNull()
                     if (value != null && value > 0) {
-                        db.addLedger(selected!!.id, title.ifBlank { if (type == "GAVE") "Amount given" else "Amount received" }, Math.multiplyExact(value, 100L), type)
+                        if (type == "GAVE") ledgerService.recordGiven(selected!!.id, title, Math.multiplyExact(value, 100L)) else ledgerService.recordReceived(selected!!.id, title, Math.multiplyExact(value, 100L))
                         refresh++; showEntry = false
                     }
                 }, enabled = (amount.toLongOrNull() ?: 0) > 0) { Text("Save") }
