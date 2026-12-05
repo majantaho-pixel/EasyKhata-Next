@@ -1,18 +1,24 @@
 # Step 8 — Legacy Workflows and Usability
 
+## Finalization status
+
+**Source implementation scope: finalized and committed. Runtime/build verification: pending Step 9.**
+
+This step delivers the existing, bounded scope below. It does not claim complete legacy-app parity or the deferred enhancements listed at the end of this document.
+
 ## Implemented source scope
 
 ### Language and layout
 - Added a persisted English / Urdu preference in local app settings.
 - Switching to Urdu applies right-to-left Compose layout direction.
-- Navigation labels, settings labels and the business-tools pages have Urdu labels.
-- The existing customer, sales, ledger, returns and reports surfaces still contain English text; this is a localization foundation and partial Urdu coverage, not a claim that every screen has been translated.
+- Navigation labels, settings labels and business-tools pages have Urdu labels.
+- Existing customer, sales, ledger, returns, reports and several dialog surfaces still contain English text. This is partial Urdu localization, not full-app translation.
 
 ### Cashbook
 - Manual income and expense entries include description, category, amount and payment method.
 - Cashbook displays all-time income, expenses and net cash movement.
 - Cashbook entries are stored locally and can be moved to the recycle bin.
-- Paid purchase amounts are posted as linked cashbook expenses in the same SQLite transaction, preventing the purchase and its payment from being silently omitted from cash movement.
+- Paid purchase amounts are posted as linked cashbook expenses in the same SQLite transaction, preventing the purchase payment from being omitted or double-entered through the purchase workflow.
 
 ### Purchases
 - Records supplier, item name, quantity in grams, total purchase value, amount paid, payment method, date and notes.
@@ -23,7 +29,7 @@
 ### Reminders
 - Create a reminder with title, due date/time, notes and optional customer association.
 - Mark reminders as done or move them to the recycle bin.
-- Reminders are visible in the app; Android scheduled notifications are not implemented.
+- Reminders are visible in the app only. No Android scheduled notification is delivered.
 
 ### Recycle bin
 - Recoverable archive for products, purchases, cashbook entries and reminders.
@@ -36,8 +42,18 @@
 - Existing customers, ledgers, products, sales, returns, payment history and settings are retained by the migration.
 - All new records are local/offline and are included in the existing database backup archive.
 
-## Remaining scope / validation
-- Full Urdu translation of every existing screen and dialog remains outstanding.
-- Native scheduled reminders/notification permissions remain outstanding.
-- Supplier credit settlement and inventory accounting remain outside this step.
-- No Android compilation or device test has been run. Step 9 remains mandatory before any APK release.
+## Explicitly deferred enhancements
+These are not part of the finalized Step 8 source scope:
+- Full Urdu translation of every existing screen, dialog and validation message.
+- Native Android scheduled notifications and reboot/reschedule handling.
+- Supplier accounts payable, supplier settlement history and outstanding balances.
+- Stock-on-hand, purchase-to-product mapping, stock adjustments and automated inventory costing.
+- Complete cashbook reconciliation for all sale payments, settlements, refunds and payment reversals.
+
+They require additional product decisions, database migrations, accounting rules and dedicated tests. They must not be described as implemented.
+
+## Step 9 hand-off
+- Compile the full Android project and fix all compilation/resource/manifest errors.
+- Add and run automated tests for v3-to-v4 migration, purchase/cashbook atomicity, archive/restore relationships, reminder state changes and existing Step 7 accounting invariants.
+- Validate backup/restore and UI flows on an Android device.
+- Only after source audit and tests pass, run GitHub Actions and verify the APK artifact.
