@@ -3,7 +3,7 @@
 ## Product decision
 EasyKhata Next is a fully offline, single-device Android application. Its runtime must not depend on a hosted backend, REST/GraphQL API, Firebase, remote database, cloud authentication, or subscription service. The APK downloaded from GitHub Actions must run directly after installation.
 
-## In-process backend layers
+## Current database baseline\n- The app now uses one database helper: `data.KhataDatabase`. The Compose entry screen is wired to this helper; the earlier embedded `KhataDb` implementation was removed.\n- The pre-release database uses the distinct file `easykhata_next_local.db` so it cannot collide with the scaffold database schema created during early development. No released customer data is expected in that old scaffold file.\n- Monetary values are stored as integer paisa. Weight is stored as integer grams. Product selling and purchase rates are stored as paisa per kilogram. Conversion uses `BigDecimal` with an explicit half-up rounding rule.\n- A positive customer balance means the customer owes the owner. Manual `GAVE` entries increase it; `RECEIVED` entries decrease it. Sales increase the balance and linked returns decrease it.\n- Financial multi-table operations use SQLite transactions and foreign-key enforcement. Receipt identifiers include a random suffix to avoid same-second collisions.\n\n## In-process backend layers
 - Presentation: Jetpack Compose screens. UI must call application services, not issue SQL queries directly.
 - Application/domain services: customer, ledger, product, sale, receipt, return, reporting, settings, backup and restore use cases. Validate inputs and enforce business rules here.
 - Repository interfaces/implementations: isolate persistence operations from screens and business logic.
@@ -25,7 +25,7 @@ EasyKhata Next is a fully offline, single-device Android application. Its runtim
 ## Required internal modules
 `data/local`, `data/repository`, `domain/model`, `domain/repository`, `domain/usecase`, `feature/customers`, `feature/ledger`, `feature/products`, `feature/sales`, `feature/receipts`, `feature/returns`, `feature/reports`, `feature/settings`, and `feature/backup`.
 
-## Acceptance criteria
+## Step 1 completion boundary\nThis step establishes the single local persistence schema, removes the competing legacy helper from the active app entry point, and records the data conventions above. It does not claim that the full repository/service layer, complete business workflows, Compose screens, backup implementation, or release tests are complete; those belong to subsequent implementation work. Every future schema change must add a tested, non-destructive migration before incrementing the database version.\n\n## Acceptance criteria
 1. App launches and core workflows operate with airplane mode enabled.
 2. APK manifest contains no INTERNET permission and dependencies contain no network client/backend SDK.
 3. All financial writes are atomic and survive app restarts.
