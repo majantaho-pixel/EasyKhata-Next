@@ -9,153 +9,444 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.majantaho.easykhata.next.data.KhataDatabase
+import com.majantaho.easykhata.next.data.*
 import com.majantaho.easykhata.next.data.repository.SqliteKhataRepository
 import com.majantaho.easykhata.next.domain.repository.KhataRepository
-import com.majantaho.easykhata.next.domain.usecase.CustomerService
-import com.majantaho.easykhata.next.domain.usecase.LedgerService
+import com.majantaho.easykhata.next.domain.usecase.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-data class Customer(val id: Long, val name: String, val phone: String, val balance: Long)
-data class Entry(val id: Long, val title: String, val amount: Long, val type: String, val date: String)
+private enum class Screen(val label: String) {
+    HOME("Overview"), CUSTOMERS("Customers"), PRODUCTS("Products"),
+    SALES("Sales"), REPORTS("Reports"), SETTINGS("Settings")
+}
+private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
+private fun money(paisa: Long): String = "Rs " + String.format(Locale.US, "%,.2f", paisa / 100.0)
+private fun todayMonth(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repository = SqliteKhataRepository(KhataDatabase(this))
-        setContent { MaterialTheme { KhataApp(repository) } }
+        setContent { MaterialTheme { EasyKhataApp(repository) } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KhataApp(repository: KhataRepository) {
-    val customerService = remember(repository) { CustomerService(repository) }
-    val ledgerService = remember(repository) { LedgerService(repository) }
+private fun EasyKhataApp(repository: KhataRepository) {
+    val customers = remember(repository) { CustomerService(repository) }
+    val ledger = remember(repository) { LedgerService(repository) }
+    val products = remember(repository) { ProductService(repository) }
+    val sales = remember(repository) { SalesService(repository) }
+    val reports = remember(repository) { ReportService(repository) }
+    val settings = remember(repository) { SettingsService(repository) }
+    var screen by remember { mutableStateOf(Screen.HOME) }
+    var selectedCustomer by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    var selected by remember { mutableStateOf<Customer?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
-    var showEntry by remember { mutableStateOf(false) }
-    val customers = remember(refresh) { customerService.list().map { Customer(it.id, it.name, it.phone, it.balancePaisa / 100) } }
+    var showCustomerDialog by remember { mutableStateOf(false) }
+    var showLedgerDialog by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<ProductRecord?>(null) }
+    var showProductDialog by remember { mutableStateOf(false) }
+    var showSaleDialog by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    val customerRows = remember(refresh) { customers.list() }
+    val productRows = remember(refresh) { products.list() }
+    val saleRows = remember(refresh) { sales.list() }
+    val selected = customerRows.firstOrNull { it.id == selectedCustomer }
+    val month = remember(refresh) { todayMonth() }
+    val report = remember(refresh) { reports.monthly(month) }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(selected?.name ?: "Easy Khata Next", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    if (selected != null) IconButton(onClick = { selected = null }) {
+                    if (selectedCustomer != null) IconButton(onClick = { selectedCustomer = null; screen = Screen.CUSTOMERS }) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    if (screen == Screen.CUSTOMERS && selectedCustomer == null)
+                        IconButton(onClick = { showCustomerDialog = true }) { Icon(Icons.Default.PersonAdd, "Add customer") }
+                    if (screen == Screen.PRODUCTS)
+                        IconButton(onClick = { editingProduct = null; showProductDialog = true }) { Icon(Icons.Default.Add, "Add product") }
+                    if (screen == Screen.SALES)
+                        IconButton(onClick = { showSaleDialog = true }) { Icon(Icons.Default.AddShoppingCart, "New sale") }
                 }
             )
         },
+        bottomBar = {
+            NavigationBar {
+                listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.REPORTS, Screen.SETTINGS).forEach { item ->
+                    NavigationBarItem(
+                        selected = screen == item && selectedCustomer == null,
+                        onClick = { screen = item; selectedCustomer = null },
+                        icon = {
+                            Icon(when (item) {
+                                Screen.HOME -> Icons.Default.Dashboard
+                                Screen.CUSTOMERS -> Icons.Default.People
+                                Screen.PRODUCTS -> Icons.Default.Inventory2
+                                Screen.SALES -> Icons.Default.ReceiptLong
+                                Screen.REPORTS -> Icons.Default.Analytics
+                                Screen.SETTINGS -> Icons.Default.Settings
+                            }, contentDescription = item.label)
+                        },
+                        label = { Text(item.label, maxLines = 1) }
+                    )
+                }
+            }
+        },
         floatingActionButton = {
-            if (selected == null) FloatingActionButton(onClick = { showAdd = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Add customer")
-            } else FloatingActionButton(onClick = { showEntry = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Add ledger entry")
+            when {
+                selectedCustomer != null -> FloatingActionButton(onClick = { showLedgerDialog = true }) { Icon(Icons.Default.Add, "Add ledger entry") }
+                screen == Screen.CUSTOMERS -> FloatingActionButton(onClick = { showCustomerDialog = true }) { Icon(Icons.Default.PersonAdd, "Add customer") }
+                screen == Screen.PRODUCTS -> FloatingActionButton(onClick = { editingProduct = null; showProductDialog = true }) { Icon(Icons.Default.Add, "Add product") }
+                screen == Screen.SALES -> FloatingActionButton(onClick = { showSaleDialog = true }) { Icon(Icons.Default.AddShoppingCart, "New sale") }
             }
         }
     ) { padding ->
-        if (selected == null) {
-            Column(Modifier.padding(padding).fillMaxSize().padding(16.dp)) {
-                Text("Customers", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(8.dp))
-                if (customers.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No customers yet. Tap + to add your first customer.")
-                    }
-                } else LazyColumn {
-                    items(customers, key = { it.id }) { customer ->
-                        ListItem(
-                            headlineContent = { Text(customer.name, fontWeight = FontWeight.Medium) },
-                            supportingContent = { Text(customer.phone.ifBlank { "No phone number" }) },
-                            trailingContent = { Text("Rs ${customer.balance}", color = if (customer.balance >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) },
-                            leadingContent = { Icon(Icons.Default.Person, contentDescription = null) },
-                            modifier = Modifier.clickable { selected = customer }
-                        )
-                        HorizontalDivider()
-                    }
-                }
-            }
-        } else {
-            val current = customers.firstOrNull { it.id == selected!!.id } ?: selected!!
-            val entries = remember(refresh, current.id) { ledgerService.history(current.id).map { Entry(it.id, it.title, it.amountPaisa / 100, it.type, it.createdAt) } }
-            Column(Modifier.padding(padding).fillMaxSize().padding(16.dp)) {
-                Text("Account balance", style = MaterialTheme.typography.labelLarge)
-                Text("Rs ${current.balance}", style = MaterialTheme.typography.headlineMedium, color = if (current.balance >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(20.dp))
-                Text("Account history", style = MaterialTheme.typography.titleMedium)
-                if (entries.isEmpty()) Text("No transactions recorded.")
-                LazyColumn {
-                    items(entries, key = { it.id }) { item ->
-                        ListItem(
-                            headlineContent = { Text(item.title) },
-                            supportingContent = { Text("${item.date} • ${if (item.type == "GAVE" || item.type == "SALE") "Mainay Diye" else "Mainay Liye"}") },
-                            trailingContent = { Text("Rs ${item.amount}") }
-                        )
-                        HorizontalDivider()
-                    }
-                }
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (selectedCustomer != null && selected != null) {
+                CustomerAccount(selected, ledger.history(selected.id), onAdd = { showLedgerDialog = true })
+            } else when (screen) {
+                Screen.HOME -> OverviewScreen(customerRows.size, productRows.size, saleRows.size, report, onCustomers = { screen = Screen.CUSTOMERS }, onSale = { showSaleDialog = true })
+                Screen.CUSTOMERS -> CustomersScreen(customerRows, onSelect = { selectedCustomer = it; screen = Screen.CUSTOMERS })
+                Screen.PRODUCTS -> ProductsScreen(productRows, onEdit = { editingProduct = it; showProductDialog = true }, onArchive = {
+                    runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
+                })
+                Screen.SALES -> SalesScreen(saleRows)
+                Screen.REPORTS -> ReportsScreen(report, month)
+                Screen.SETTINGS -> SettingsScreen(settings)
             }
         }
     }
-    if (showAdd) {
-        var name by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAdd = false },
-            title = { Text("Add customer") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Customer name") }, singleLine = true)
-                    OutlinedTextField(phone, { phone = it }, label = { Text("Phone number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) { customerService.create(name.trim(), phone.trim()); refresh++; showAdd = false }
-                }, enabled = name.isNotBlank()) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
-        )
-    }
-    if (showEntry && selected != null) {
-        var title by remember { mutableStateOf("") }
-        var amount by remember { mutableStateOf("") }
-        var type by remember { mutableStateOf("GAVE") }
-        AlertDialog(
-            onDismissRequest = { showEntry = false },
-            title = { Text("New ledger entry") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(title, { title = it }, label = { Text("Description") }, singleLine = true)
-                    OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("Amount (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(selected = type == "GAVE", onClick = { type = "GAVE" }, label = { Text("Mainay Diye") })
-                        Spacer(Modifier.width(8.dp))
-                        FilterChip(selected = type == "RECEIVED", onClick = { type = "RECEIVED" }, label = { Text("Mainay Liye") })
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val value = amount.toLongOrNull()
-                    if (value != null && value > 0) {
-                        if (type == "GAVE") ledgerService.recordGiven(selected!!.id, title, Math.multiplyExact(value, 100L)) else ledgerService.recordReceived(selected!!.id, title, Math.multiplyExact(value, 100L))
-                        refresh++; showEntry = false
-                    }
-                }, enabled = (amount.toLongOrNull() ?: 0) > 0) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showEntry = false }) { Text("Cancel") } }
-        )
+
+    if (showCustomerDialog) CustomerDialog(
+        onDismiss = { showCustomerDialog = false },
+        onSave = { name, phone ->
+            runCatching { customers.create(name, phone); refresh++; showCustomerDialog = false }
+                .onFailure { message = it.message ?: "Could not save customer" }
+        }
+    )
+    if (showLedgerDialog && selected != null) LedgerDialog(
+        onDismiss = { showLedgerDialog = false },
+        onSave = { title, amount, type ->
+            runCatching {
+                val paisa = MoneyParser.rupeesToPaisa(amount)
+                if (type == "GAVE") ledger.recordGiven(selected.id, title, paisa)
+                else ledger.recordReceived(selected.id, title, paisa)
+                refresh++; showLedgerDialog = false
+            }.onFailure { message = it.message ?: "Could not save entry" }
+        }
+    )
+    if (showProductDialog) ProductDialog(
+        existing = editingProduct,
+        onDismiss = { showProductDialog = false },
+        onSave = { name, rate, cost ->
+            runCatching {
+                products.save(editingProduct?.id, name, MoneyParser.rupeesToPaisa(rate), MoneyParser.rupeesToPaisa(cost))
+                refresh++; showProductDialog = false
+            }.onFailure { message = it.message ?: "Could not save product" }
+        }
+    )
+    if (showSaleDialog) SaleDialog(
+        customers = customerRows,
+        products = productRows,
+        onDismiss = { showSaleDialog = false },
+        onComplete = { customerId, lines, notes ->
+            runCatching {
+                val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes))
+                refresh++; showSaleDialog = false
+                message = "Sale saved. Receipt: ${result.sale.receiptNo} • ${money(result.amountPaisa)}"
+            }.onFailure { message = it.message ?: "Could not complete sale" }
+        }
+    )
+    message?.let { text ->
+        AlertDialog(onDismissRequest = { message = null }, title = { Text("Easy Khata") }, text = { Text(text) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } })
     }
 }
+
+@Composable
+private fun OverviewScreen(customerCount: Int, productCount: Int, saleCount: Int, report: MonthlyReport, onCustomers: () -> Unit, onSale: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Business overview", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SummaryCard("Customers", customerCount.toString(), Modifier.weight(1f), onCustomers)
+            SummaryCard("Products", productCount.toString(), Modifier.weight(1f) {})
+        } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SummaryCard("Sales", saleCount.toString(), Modifier.weight(1f), onSale)
+            SummaryCard("Net profit", money(report.profitPaisa), Modifier.weight(1f) {})
+        } }
+        item { Text("This month", style = MaterialTheme.typography.titleLarge) }
+        item { ReportMetrics(report) }
+        item { Button(onClick = onSale, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.AddShoppingCart, null); Spacer(Modifier.width(8.dp)); Text("Create a sale") } }
+    }
+}
+@Composable
+private fun SummaryCard(title: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(modifier.clickable(onClick = onClick)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(5.dp))
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+@Composable
+private fun CustomersScreen(rows: List<CustomerRecord>, onSelect: (Long) -> Unit) {
+    if (rows.isEmpty()) EmptyState("No customers yet", "Add a customer to start maintaining accounts.")
+    else LazyColumn {
+        items(rows, key = { it.id }) { c ->
+            ListItem(
+                headlineContent = { Text(c.name, fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(c.phone.ifBlank { "No phone number" }) },
+                trailingContent = { Text(money(c.balancePaisa), color = if (c.balancePaisa >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) },
+                leadingContent = { Icon(Icons.Default.AccountCircle, null) },
+                modifier = Modifier.clickable { onSelect(c.id) }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+@Composable
+private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord>, onAdd: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Current balance", style = MaterialTheme.typography.labelLarge)
+                Text(money(customer.balancePaisa), style = MaterialTheme.typography.headlineMedium,
+                    color = if (customer.balancePaisa >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                Text(if (customer.balancePaisa >= 0) "Customer owes the business" else "Business owes the customer", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Account history", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onAdd) { Icon(Icons.Default.Add, null); Text("Entry") }
+        }
+        if (entries.isEmpty()) EmptyState("No transactions", "Transactions for this customer will appear here.")
+        else LazyColumn {
+            items(entries, key = { it.id }) { e ->
+                ListItem(
+                    headlineContent = { Text(e.title) },
+                    supportingContent = { Text("${e.createdAt} • ${ledgerLabel(e.type)}") },
+                    trailingContent = { Text(money(e.amountPaisa), fontWeight = FontWeight.SemiBold) }
+                )
+                HorizontalDivider()
+            }
+        }
+    }
+}
+private fun ledgerLabel(type: String) = when (type) {
+    "GAVE", "SALE" -> "Mainay Diye"
+    "RETURN" -> "Sale return"
+    else -> "Mainay Liye"
+}
+@Composable
+private fun ProductsScreen(rows: List<ProductRecord>, onEdit: (ProductRecord) -> Unit, onArchive: (Long) -> Unit) {
+    if (rows.isEmpty()) EmptyState("No products yet", "Add products with selling rates and private purchase costs.")
+    else LazyColumn {
+        items(rows, key = { it.id }) { p ->
+            ListItem(
+                headlineContent = { Text(p.name, fontWeight = FontWeight.Medium) },
+                supportingContent = { Text("Sale: ${money(p.ratePaisaPerKg)}/kg • Purchase cost: private") },
+                trailingContent = {
+                    Row {
+                        IconButton(onClick = { onEdit(p) }) { Icon(Icons.Default.Edit, "Edit") }
+                        IconButton(onClick = { onArchive(p.id) }) { Icon(Icons.Default.Archive, "Archive") }
+                    }
+                }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+@Composable
+private fun SalesScreen(rows: List<SaleRecord>) {
+    if (rows.isEmpty()) EmptyState("No sales yet", "Create a sale to generate a receipt and update the customer's account.")
+    else LazyColumn {
+        items(rows, key = { it.id }) { s ->
+            ListItem(
+                headlineContent = { Text(s.receiptNo, fontWeight = FontWeight.Medium) },
+                supportingContent = { Text("${s.customerName} • ${s.createdAt}") },
+                trailingContent = { Text(money(s.totalPaisa), fontWeight = FontWeight.SemiBold) }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+@Composable
+private fun ReportsScreen(report: MonthlyReport, month: String) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Monthly business report", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+        item { Text("Reporting period: $month") }
+        item { ReportMetrics(report) }
+        item { Text("Profit is calculated from recorded sale value minus the private product cost, adjusted for recorded returns.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+@Composable
+private fun ReportMetrics(r: MonthlyReport) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Metric("Gross sales", r.grossPaisa)
+            Metric("Returns", -r.returnsPaisa)
+            HorizontalDivider()
+            Metric("Net sales", r.netSalesPaisa, true)
+            Metric("Product cost", r.netCostPaisa)
+            HorizontalDivider()
+            Metric("Net gross profit", r.profitPaisa, true)
+        }
+    }
+}
+@Composable
+private fun Metric(label: String, value: Long, strong: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f), fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal)
+        Text(money(value), fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+@Composable
+private fun SettingsScreen(settings: SettingsService) {
+    var businessName by remember { mutableStateOf(settings.get("business_name", "My Business")) }
+    var currency by remember { mutableStateOf(settings.get("currency", "PKR")) }
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        OutlinedTextField(businessName, { businessName = it }, label = { Text("Business name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(currency, { currency = it }, label = { Text("Currency code") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Button(onClick = { settings.put("business_name", businessName.trim()); settings.put("currency", currency.trim()) }) { Text("Save settings") }
+        HorizontalDivider()
+        Text("Storage: local device database", fontWeight = FontWeight.SemiBold)
+        Text("This version does not use a server, cloud account, or network API. Backups and WhatsApp statement sharing are handled in the next implementation step.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+@Composable
+private fun EmptyState(title: String, description: String) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.Inbox, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(42.dp))
+            Spacer(Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun CustomerDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }; var phone by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Add customer") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(name, { name = it }, label = { Text("Customer name") }, singleLine = true)
+            OutlinedTextField(phone, { phone = it }, label = { Text("Phone number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
+        } },
+        confirmButton = { TextButton(onClick = { onSave(name.trim(), phone.trim()) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+@Composable
+private fun LedgerDialog(onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
+    var title by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }; var type by remember { mutableStateOf("GAVE") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("New account entry") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(title, { title = it }, label = { Text("Description") }, singleLine = true)
+            OutlinedTextField(amount, { amount = it }, label = { Text("Amount (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(type == "GAVE", { type = "GAVE" }, label = { Text("Mainay Diye") })
+                FilterChip(type == "RECEIVED", { type = "RECEIVED" }, label = { Text("Mainay Liye") })
+            }
+        } },
+        confirmButton = { TextButton(onClick = { onSave(title, amount, type) }, enabled = amount.toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+@Composable
+private fun ProductDialog(existing: ProductRecord?, onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
+    var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
+    var rate by remember(existing) { mutableStateOf(existing?.let { MoneyParser.paisaToRupees(it.ratePaisaPerKg) } ?: "") }
+    var cost by remember(existing) { mutableStateOf(existing?.let { MoneyParser.paisaToRupees(it.costPaisaPerKg) } ?: "") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "Add product" else "Edit product") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(name, { name = it }, label = { Text("Product name") }, singleLine = true)
+            OutlinedTextField(rate, { rate = it }, label = { Text("Selling rate per kg (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+            OutlinedTextField(cost, { cost = it }, label = { Text("Private purchase cost per kg (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+        } },
+        confirmButton = { TextButton(onClick = { onSave(name, rate, cost.ifBlank { "0" }) }, enabled = name.isNotBlank() && rate.toBigDecimalOrNull()?.let { it > java.math.BigDecimal.ZERO } == true && (cost.ifBlank { "0" }).toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String) -> Unit) {
+    var customerId by remember { mutableStateOf<Long?>(null) }
+    var customerExpanded by remember { mutableStateOf(false) }
+    var productId by remember { mutableStateOf(products.firstOrNull()?.id) }
+    var productExpanded by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(SaleQuantityMode.WEIGHT_GRAMS) }
+    var quantity by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    val product = products.firstOrNull { it.id == productId }
+    val valid = product != null && quantity.toLongOrNull()?.let { it > 0 } == true
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("New sale") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExposedDropdownMenuBox(expanded = customerExpanded, onExpandedChange = { customerExpanded = it }) {
+                OutlinedTextField(
+                    value = customers.firstOrNull { it.id == customerId }?.name ?: "Walk-in customer",
+                    onValueChange = {}, readOnly = true, label = { Text("Customer (optional)") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(customerExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(expanded = customerExpanded, onDismissRequest = { customerExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Walk-in customer") }, onClick = { customerId = null; customerExpanded = false })
+                    customers.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { customerId = c.id; customerExpanded = false }) }
+                }
+            }
+            if (products.isEmpty()) Text("Add a product before creating a sale.")
+            else {
+                ExposedDropdownMenuBox(expanded = productExpanded, onExpandedChange = { productExpanded = it }) {
+                    OutlinedTextField(
+                        value = product?.name ?: "Select product", onValueChange = {}, readOnly = true,
+                        label = { Text("Product") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(productExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = productExpanded, onDismissRequest = { productExpanded = false }) {
+                        products.forEach { p -> DropdownMenuItem(text = { Text("${p.name} • ${money(p.ratePaisaPerKg)}/kg") }, onClick = { productId = p.id; productExpanded = false }) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(mode == SaleQuantityMode.WEIGHT_GRAMS, { mode = SaleQuantityMode.WEIGHT_GRAMS; quantity = "" }, label = { Text("Enter grams") })
+                    FilterChip(mode == SaleQuantityMode.AMOUNT_PAISA, { mode = SaleQuantityMode.AMOUNT_PAISA; quantity = "" }, label = { Text("Enter rupees") })
+                }
+                OutlinedTextField(quantity, { quantity = it.filter { ch -> ch.isDigit() || (mode == SaleQuantityMode.AMOUNT_PAISA && ch == '.') } },
+                    label = { Text(if (mode == SaleQuantityMode.WEIGHT_GRAMS) "Weight (grams)" else "Amount (Rs)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = if (mode == SaleQuantityMode.WEIGHT_GRAMS) KeyboardType.Number else KeyboardType.Decimal),
+                    singleLine = true)
+                if (product != null && valid) {
+                    val grams = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toIntOrNull() ?: 0
+                        else runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
+                    Text("Approx. weight: $grams g", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true)
+            Text("Purchase cost and profit remain private to the business owner.", style = MaterialTheme.typography.bodySmall)
+        } },
+        confirmButton = {
+            TextButton(onClick = {
+                val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull() else runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrNull()
+                if (product != null && qty != null && qty > 0) onComplete(customerId, listOf(SaleLineRequest(product.id, mode, qty)), notes)
+            }, enabled = valid && products.isNotEmpty()) { Text("Save sale") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+private fun SalesServiceAmountPreview(amount: String, ratePaisaPerKg: Long): Int =
+    (MoneyParser.rupeesToPaisa(amount) * 1000L / ratePaisaPerKg).toInt()

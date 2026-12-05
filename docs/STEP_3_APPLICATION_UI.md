@@ -1,0 +1,19 @@
+# Step 3 — Main application UI
+
+This step replaces the initial customer-only screen with a Compose application shell backed by the Step 2 services.
+
+## Screens included
+- Overview dashboard with customer/product/sales counts and monthly figures.
+- Customer list and individual customer account history.
+- Manual ledger entries: Mainay Diye and Mainay Liye.
+- Product list with create/edit/archive, selling rate, and private purchase cost.
+- Sales list and sale creation for a customer or walk-in customer.
+- Sale quantity input by grams or by rupee amount.
+- Monthly report showing gross sales, returns, net sales, product cost, and net gross profit.
+- Local business settings.
+
+## Current limitations (not represented as completed features)
+- The sale dialog currently adds one product line per sale; a multi-item cart is still required.
+- Payment-method allocation, partial payments, discount handling, editable receipt detail, PDF generation, WhatsApp sharing, return-entry UI, backup/restore UI, language/RTL controls, app lock, and advanced legacy parity remain for subsequent steps.
+- The monthly report is the current month only; a month selector is still required.
+- UI source has not yet been compiled or exercised on a device. GitHub Actions must remain untriggered until the complete app implementation is ready, per project instruction.
