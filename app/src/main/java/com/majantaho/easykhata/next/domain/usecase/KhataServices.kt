@@ -45,6 +45,24 @@ class ProductService(private val repository: KhataRepository) {
     }
 }
 
+/**
+ * Exact sale quantity conversions. Amounts and rates are integer paisa;
+ * grams are rounded HALF_UP to the nearest whole gram.
+ */
+object SaleQuantityCalculator {
+    fun amountToGrams(amountPaisa: Long, ratePaisaPerKg: Long): Int {
+        require(amountPaisa > 0 && ratePaisaPerKg > 0) { "Amount and rate must be positive" }
+        return BigDecimal.valueOf(amountPaisa).multiply(BigDecimal.valueOf(1000))
+            .divide(BigDecimal.valueOf(ratePaisaPerKg), 0, RoundingMode.HALF_UP).intValueExact()
+    }
+
+    fun gramsToAmount(grams: Int, ratePaisaPerKg: Long): Long {
+        require(grams > 0 && ratePaisaPerKg > 0) { "Weight and rate must be positive" }
+        return BigDecimal.valueOf(ratePaisaPerKg).multiply(BigDecimal.valueOf(grams.toLong()))
+            .divide(BigDecimal.valueOf(1000), 0, RoundingMode.HALF_UP).longValueExact()
+    }
+}
+
 enum class SaleQuantityMode { WEIGHT_GRAMS, AMOUNT_PAISA }
 data class SaleLineRequest(val productId: Long, val quantityMode: SaleQuantityMode, val quantity: Long)
 data class SaleRequest(
