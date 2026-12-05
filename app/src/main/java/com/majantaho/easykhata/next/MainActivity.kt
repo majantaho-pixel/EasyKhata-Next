@@ -88,6 +88,8 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
     var refresh by remember { mutableIntStateOf(0) }
     var showCustomerDialog by remember { mutableStateOf(false) }
     var showLedgerDialog by remember { mutableStateOf(false) }
+    var showSettlementDialog by remember { mutableStateOf(false) }
+    var reversingPaymentId by remember { mutableStateOf<Long?>(null) }
     var editingProduct by remember { mutableStateOf<ProductRecord?>(null) }
     var showProductDialog by remember { mutableStateOf(false) }
     var showSaleDialog by remember { mutableStateOf(false) }
@@ -155,7 +157,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             if (screen in setOf(Screen.PRODUCTS, Screen.REPORTS, Screen.SETTINGS) && !ownerUnlocked) {
                 OwnerAccessScreen(ownerSecurity, onUnlocked = { ownerUnlocked = true }, onCancel = { screen = Screen.HOME })
             } else if (selectedCustomer != null && selected != null) {
-                CustomerAccount(selected, ledger.history(selected.id), onAdd = { showLedgerDialog = true }, onShare = { runCatching { OfflineSharingBackup.createCustomerStatement(context, selected, ledger.history(selected.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share customer statement") }.onFailure { backupMessage = it.message } })
+                CustomerAccount(selected, ledger.history(selected.id), sales.paymentHistory(selected.id), onAdd = { showLedgerDialog = true }, onSettle = { showSettlementDialog = true }, onReversePayment = { reversingPaymentId = it }, onShare = { runCatching { OfflineSharingBackup.createCustomerStatement(context, selected, ledger.history(selected.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share customer statement") }.onFailure { backupMessage = it.message } })
             } else when (screen) {
                 Screen.HOME -> OverviewScreen(customerRows.size, productRows.size, saleRows.size, report, onCustomers = { screen = Screen.CUSTOMERS }, onSale = { showSaleDialog = true })
                 Screen.CUSTOMERS -> CustomersScreen(customerRows, onSelect = { selectedCustomer = it; screen = Screen.CUSTOMERS })
@@ -190,6 +192,21 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
             }.onFailure { message = it.message ?: "Could not save entry" }
         }
     )
+    if (reversingPaymentId != null) ReversePaymentDialog(
+        onDismiss = { reversingPaymentId = null },
+        onConfirm = { reason ->
+            runCatching { sales.reversePayment(reversingPaymentId!!, reason); reversingPaymentId = null; refresh++ }
+                .onFailure { message = it.message ?: "Could not reverse payment" }
+        }
+    )
+    if (showSettlementDialog && selected != null) SettlementDialog(
+        outstandingPaisa = selected.balancePaisa,
+        onDismiss = { showSettlementDialog = false },
+        onSave = { amount, method ->
+            runCatching { ledger.settleBalance(selected.id, MoneyParser.rupeesToPaisa(amount), method); refresh++; showSettlementDialog = false }
+                .onFailure { message = it.message ?: "Could not record settlement" }
+        }
+    )
     if (showProductDialog && ownerUnlocked) ProductDialog(
         existing = editingProduct,
         onDismiss = { showProductDialog = false },
@@ -204,11 +221,11 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         customers = customerRows,
         products = productRows,
         onDismiss = { showSaleDialog = false },
-        onComplete = { customerId, lines, notes, discountText, paidText, method ->
+        onComplete = { customerId, lines, notes, discountText, paidText, method, parts ->
             runCatching {
                 val discount = if (discountText.isBlank()) 0L else MoneyParser.rupeesToPaisa(discountText)
                 val paid = if (paidText.isBlank()) 0L else MoneyParser.rupeesToPaisa(paidText)
-                val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes, discountPaisa = discount, paidPaisa = paid, paymentMethod = method))
+                val result = sales.create(SaleRequest(customerId, lines = lines, notes = notes, discountPaisa = discount, paidPaisa = paid, paymentMethod = if (parts.size > 1) "MULTIPLE" else parts.singleOrNull()?.method ?: method, paymentParts = parts))
                 refresh++; showSaleDialog = false
                 message = "Sale saved. Receipt: ${result.sale.receiptNo} • ${money(result.amountPaisa)}"
             }.onFailure { message = it.message ?: "Could not complete sale" }
@@ -265,7 +282,7 @@ private fun CustomersScreen(rows: List<CustomerRecord>, onSelect: (Long) -> Unit
     }
 }
 @Composable
-private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord>, onAdd: () -> Unit, onShare: () -> Unit) {
+private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord>, payments: List<PaymentRecord>, onAdd: () -> Unit, onSettle: () -> Unit, onReversePayment: (Long) -> Unit, onShare: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
@@ -280,6 +297,19 @@ private fun CustomerAccount(customer: CustomerRecord, entries: List<LedgerRecord
             Text("Account history", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = onShare) { Icon(Icons.Default.Share, null); Text("Share PDF") }
             TextButton(onClick = onAdd) { Icon(Icons.Default.Add, null); Text("Entry") }
+            if (customer.balancePaisa > 0) TextButton(onClick = onSettle) { Text("Receive payment") }
+        }
+        if (payments.isNotEmpty()) {
+            Text("Payment history", style = MaterialTheme.typography.titleMedium)
+            val reversedIds = payments.mapNotNull { it.reversedPaymentId }.toSet()
+            payments.forEach { payment ->
+                ListItem(headlineContent = { Text("${payment.kind} • ${payment.method}") }, supportingContent = { Text(payment.createdAt + (payment.reversedPaymentId?.let { " • Reversal of #$it" } ?: "")) }, trailingContent = {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(money(payment.amountPaisa))
+                        if (payment.kind != "REVERSAL" && payment.id !in reversedIds) TextButton(onClick = { onReversePayment(payment.id) }) { Text("Reverse") }
+                    }
+                })
+            }
         }
         if (entries.isEmpty()) EmptyState("No transactions", "Transactions for this customer will appear here.")
         else LazyColumn {
@@ -456,6 +486,33 @@ private fun CustomerDialog(onDismiss: () -> Unit, onSave: (String, String) -> Un
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 @Composable
+private fun ReversePaymentDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Reverse payment") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("This restores the amount to the customer's balance. It does not physically refund cash.")
+            OutlinedTextField(reason, { reason = it }, label = { Text("Reason (required)") }, singleLine = true)
+        } },
+        confirmButton = { TextButton(onClick = { onConfirm(reason.trim()) }, enabled = reason.isNotBlank()) { Text("Confirm reversal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+@Composable
+private fun SettlementDialog(outstandingPaisa: Long, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var amount by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf("CASH") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Receive outstanding balance") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Outstanding: ${money(outstandingPaisa)}")
+            OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Received amount (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("CASH","BANK","EASYPAISA","JAZZCASH").forEach { m -> FilterChip(method == m, { method = m }, label = { Text(m) }) }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { onSave(amount, method) }, enabled = runCatching { MoneyParser.rupeesToPaisa(amount) in 1..outstandingPaisa }.getOrDefault(false)) { Text("Record payment") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
 private fun LedgerDialog(onDismiss: () -> Unit, onSave: (String, String, String) -> Unit) {
     var title by remember { mutableStateOf("") }; var amount by remember { mutableStateOf("") }; var type by remember { mutableStateOf("GAVE") }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("New account entry") },
@@ -486,7 +543,7 @@ private fun ProductDialog(existing: ProductRecord?, onDismiss: () -> Unit, onSav
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String, String, String, String) -> Unit) {
+private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRecord>, onDismiss: () -> Unit, onComplete: (Long?, List<SaleLineRequest>, String, String, String, String, List<PaymentPart>) -> Unit) {
     var customerId by remember { mutableStateOf<Long?>(null) }
     var customerExpanded by remember { mutableStateOf(false) }
     var productId by remember { mutableStateOf(products.firstOrNull()?.id) }
@@ -497,6 +554,8 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
     var discountText by remember { mutableStateOf("") }
     var paidText by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf("CASH") }
+    var secondPaymentAmount by remember { mutableStateOf("") }
+    var secondPaymentMethod by remember { mutableStateOf("EASYPAISA") }
     val cart = remember { mutableStateListOf<SaleLineRequest>() }
     val product = products.firstOrNull { it.id == productId }
     val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true
@@ -563,17 +622,33 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
             }
             OutlinedTextField(discountText, { discountText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Discount (Rs, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(paidText, { paidText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Amount received now (Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
-            Text("Payment method", style = MaterialTheme.typography.labelLarge)
+            Text("First payment method", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("CASH", "BANK", "EASYPAISA", "JAZZCASH").forEach { method ->
                     FilterChip(selected = paymentMethod == method, onClick = { paymentMethod = method }, label = { Text(method) })
+                }
+            }
+            OutlinedTextField(secondPaymentAmount, { secondPaymentAmount = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Second payment amount (optional, Rs)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Second payment method", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("CASH", "BANK", "EASYPAISA", "JAZZCASH").forEach { method ->
+                    FilterChip(selected = secondPaymentMethod == method, onClick = { secondPaymentMethod = method }, label = { Text(method) })
                 }
             }
             OutlinedTextField(notes, { notes = it }, label = { Text("Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Text("Unpaid amount is added to the selected customer's balance. Purchase cost and profit remain private.", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = {
-            TextButton(onClick = { onComplete(customerId, cart.toList(), notes, discountText, paidText, paymentMethod) }, enabled = cart.isNotEmpty() && (discountText.isBlank() || discountText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (paidText.isBlank() || paidText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true)) { Text("Save sale") }
+            TextButton(onClick = {
+                val totalPaid = if (paidText.isBlank()) 0L else MoneyParser.rupeesToPaisa(paidText)
+                val second = if (secondPaymentAmount.isBlank()) 0L else MoneyParser.rupeesToPaisa(secondPaymentAmount)
+                val first = totalPaid - second
+                val parts = buildList {
+                    if (first > 0) add(PaymentPart(first, paymentMethod))
+                    if (second > 0) add(PaymentPart(second, secondPaymentMethod))
+                }
+                onComplete(customerId, cart.toList(), notes, discountText, paidText, paymentMethod, parts)
+            }, enabled = cart.isNotEmpty() && (discountText.isBlank() || discountText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (paidText.isBlank() || paidText.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && (secondPaymentAmount.isBlank() || secondPaymentAmount.toBigDecimalOrNull()?.let { it >= java.math.BigDecimal.ZERO } == true) && runCatching { MoneyParser.rupeesToPaisa(secondPaymentAmount.ifBlank { "0" }) <= MoneyParser.rupeesToPaisa(paidText.ifBlank { "0" }) }.getOrDefault(false)) { Text("Save sale") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

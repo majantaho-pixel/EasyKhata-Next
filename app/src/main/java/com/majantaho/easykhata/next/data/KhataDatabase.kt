@@ -14,11 +14,13 @@ data class CustomerRecord(val id: Long, val name: String, val phone: String, val
 data class ProductRecord(val id: Long, val name: String, val ratePaisaPerKg: Long, val costPaisaPerKg: Long)
 data class SaleLineInput(val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long)
 data class SaleRecord(val id: Long, val receiptNo: String, val customerId: Long?, val customerName: String, val totalPaisa: Long, val createdAt: String, val discountPaisa: Long = 0, val paidPaisa: Long = 0, val paymentMethod: String = "CASH")
-data class SaleLineRecord(val id: Long, val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long, val totalPaisa: Long, val returnedGrams: Int)
+data class SaleLineRecord(val id: Long, val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long, val totalPaisa: Long, val returnedGrams: Int, val discountPaisa: Long = 0)
+data class PaymentPart(val amountPaisa: Long, val method: String)
+data class PaymentRecord(val id: Long, val saleId: Long?, val amountPaisa: Long, val method: String, val kind: String, val createdAt: String, val reversedPaymentId: Long?)
 data class LedgerRecord(val id: Long, val title: String, val amountPaisa: Long, val type: String, val createdAt: String, val receiptNo: String?)
 data class MonthlyReport(val grossPaisa: Long, val returnsPaisa: Long, val netSalesPaisa: Long, val grossCostPaisa: Long, val returnedCostPaisa: Long, val netCostPaisa: Long, val profitPaisa: Long)
 
-class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next_local.db", null, 2) {
+class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_next_local.db", null, 3) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -28,6 +30,9 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         db.execSQL("CREATE TABLE sales(id INTEGER PRIMARY KEY AUTOINCREMENT,receipt_no TEXT NOT NULL UNIQUE,customer_id INTEGER,customer_name_snapshot TEXT NOT NULL,total_paisa INTEGER NOT NULL,discount_paisa INTEGER NOT NULL DEFAULT 0,paid_paisa INTEGER NOT NULL DEFAULT 0,payment_method TEXT NOT NULL DEFAULT 'CASH',status TEXT NOT NULL DEFAULT 'COMPLETED',created_at TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',FOREIGN KEY(customer_id) REFERENCES customers(id))")
         db.execSQL("CREATE TABLE sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER NOT NULL,product_id INTEGER,product_name TEXT NOT NULL,grams INTEGER NOT NULL CHECK(grams>0),rate_paisa_per_kg INTEGER NOT NULL,cost_paisa_per_kg INTEGER NOT NULL,line_total_paisa INTEGER NOT NULL,returned_grams INTEGER NOT NULL DEFAULT 0,FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,FOREIGN KEY(product_id) REFERENCES products(id))")
         db.execSQL("CREATE TABLE sale_returns(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_item_id INTEGER NOT NULL,grams INTEGER NOT NULL,amount_paisa INTEGER NOT NULL,cost_paisa INTEGER NOT NULL,created_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',FOREIGN KEY(sale_item_id) REFERENCES sale_items(id))")
+        db.execSQL("ALTER TABLE sale_items ADD COLUMN discount_paisa INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE TABLE payment_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,customer_id INTEGER,amount_paisa INTEGER NOT NULL CHECK(amount_paisa>0),method TEXT NOT NULL,kind TEXT NOT NULL,created_at TEXT NOT NULL,reverses_payment_id INTEGER UNIQUE,FOREIGN KEY(sale_id) REFERENCES sales(id),FOREIGN KEY(customer_id) REFERENCES customers(id),FOREIGN KEY(reverses_payment_id) REFERENCES payment_transactions(id))")
+        db.execSQL("CREATE INDEX idx_payments_customer ON payment_transactions(customer_id,created_at)")
         db.execSQL("CREATE TABLE app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
         db.execSQL("CREATE INDEX idx_ledger_customer ON ledger(customer_id,created_at)")
         db.execSQL("CREATE INDEX idx_sales_date ON sales(created_at)")
@@ -43,6 +48,13 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             db.execSQL("ALTER TABLE sales ADD COLUMN paid_paisa INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE sales ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'CASH'")
             version = 2
+        }
+        if (version < 3) {
+            db.execSQL("ALTER TABLE sale_items ADD COLUMN discount_paisa INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE TABLE payment_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,customer_id INTEGER,amount_paisa INTEGER NOT NULL CHECK(amount_paisa>0),method TEXT NOT NULL,kind TEXT NOT NULL,created_at TEXT NOT NULL,reverses_payment_id INTEGER UNIQUE,FOREIGN KEY(sale_id) REFERENCES sales(id),FOREIGN KEY(customer_id) REFERENCES customers(id),FOREIGN KEY(reverses_payment_id) REFERENCES payment_transactions(id))")
+            db.execSQL("CREATE INDEX idx_payments_customer ON payment_transactions(customer_id,created_at)")
+            db.execSQL("INSERT INTO payment_transactions(sale_id,customer_id,amount_paisa,method,kind,created_at) SELECT id,customer_id,paid_paisa,payment_method,'SALE_PAYMENT',created_at FROM sales WHERE paid_paisa>0")
+            version = 3
         }
         if (version != newVersion) throw IllegalStateException("Missing database migration from $version to $newVersion")
     }
@@ -95,7 +107,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         return moneyForGrams(ratePaisaPerKg,grams)
     }
 
-    fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long = 0, paidPaisa: Long = 0, paymentMethod: String = "CASH"): SaleRecord {
+    fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long = 0, paidPaisa: Long = 0, paymentMethod: String = "CASH", paymentParts: List<PaymentPart> = emptyList()): SaleRecord {
         require(lines.isNotEmpty() && lines.all { it.grams > 0 && it.ratePaisaPerKg > 0 && it.costPaisaPerKg >= 0 })
         val db=writableDatabase
         db.beginTransaction()
@@ -104,7 +116,11 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             require(discountPaisa in 0 until gross) { "Discount must be lower than the bill subtotal" }
             val total = gross - discountPaisa
             require(paidPaisa in 0..total) { "Paid amount cannot exceed the discounted total" }
-            require(paymentMethod in setOf("CASH", "BANK", "EASYPAISA", "JAZZCASH", "OTHER")) { "Unsupported payment method" }
+            require(gross > 0) { "Sale total must be at least one paisa" }
+            require(paymentMethod in setOf("CASH", "BANK", "EASYPAISA", "JAZZCASH", "OTHER", "MULTIPLE")) { "Unsupported payment method" }
+            val parts = if (paymentParts.isEmpty() && paidPaisa > 0) listOf(PaymentPart(paidPaisa, paymentMethod)) else paymentParts
+            require(parts.all { it.amountPaisa > 0 && it.method in setOf("CASH", "BANK", "EASYPAISA", "JAZZCASH", "OTHER") }) { "Invalid payment allocation" }
+            require(parts.sumOf { it.amountPaisa } == paidPaisa) { "Payment allocations must equal amount received" }
             val outstanding = total - paidPaisa
             val stamp=now()
             val datePart=SimpleDateFormat("yyyyMMdd-HHmmss",Locale.US).format(Date())
@@ -113,13 +129,22 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
                 put("receipt_no",receipt); if(customerId==null) putNull("customer_id") else put("customer_id",customerId)
                 put("customer_name_snapshot",customerName); put("total_paisa",total); put("discount_paisa",discountPaisa); put("paid_paisa",paidPaisa); put("payment_method",paymentMethod); put("created_at",stamp); put("notes",notes)
             })
-            lines.forEach { line ->
+            var discountAllocated = 0L
+            lines.forEachIndexed { index, line ->
+                val lineGross = moneyForGrams(line.ratePaisaPerKg,line.grams)
+                val lineDiscount = if (index == lines.lastIndex) discountPaisa - discountAllocated else
+                    BigDecimal.valueOf(discountPaisa).multiply(BigDecimal.valueOf(lineGross)).divide(BigDecimal.valueOf(gross),0,RoundingMode.HALF_UP).longValueExact().coerceAtMost(discountPaisa-discountAllocated)
+                discountAllocated += lineDiscount
                 db.insertOrThrow("sale_items",null,ContentValues().apply {
                     put("sale_id",saleId); put("product_id",line.productId); put("product_name",line.productName)
                     put("grams",line.grams); put("rate_paisa_per_kg",line.ratePaisaPerKg); put("cost_paisa_per_kg",line.costPaisaPerKg)
-                    put("line_total_paisa",moneyForGrams(line.ratePaisaPerKg,line.grams))
+                    put("line_total_paisa",lineGross); put("discount_paisa",lineDiscount)
                 })
             }
+            parts.forEach { part -> db.insertOrThrow("payment_transactions",null,ContentValues().apply {
+                put("sale_id",saleId); if(customerId==null) putNull("customer_id") else put("customer_id",customerId)
+                put("amount_paisa",part.amountPaisa); put("method",part.method); put("kind","SALE_PAYMENT"); put("created_at",stamp)
+            }) }
             if(customerId!=null) {
                 if (outstanding > 0) db.insertOrThrow("ledger",null,ContentValues().apply {
                     put("customer_id",customerId); put("title","Sale $receipt"); put("amount_paisa",outstanding)
@@ -146,8 +171,8 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
 
     fun saleLines(saleId: Long): List<SaleLineRecord> {
         val rows=mutableListOf<SaleLineRecord>()
-        readableDatabase.rawQuery("SELECT id,COALESCE(product_id,0),product_name,grams,rate_paisa_per_kg,cost_paisa_per_kg,line_total_paisa,returned_grams FROM sale_items WHERE sale_id=? ORDER BY id",arrayOf(saleId.toString())).use {
-            while(it.moveToNext()) rows += SaleLineRecord(it.getLong(0),it.getLong(1),it.getString(2),it.getInt(3),it.getLong(4),it.getLong(5),it.getLong(6),it.getInt(7))
+        readableDatabase.rawQuery("SELECT id,COALESCE(product_id,0),product_name,grams,rate_paisa_per_kg,cost_paisa_per_kg,line_total_paisa,returned_grams,discount_paisa FROM sale_items WHERE sale_id=? ORDER BY id",arrayOf(saleId.toString())).use {
+            while(it.moveToNext()) rows += SaleLineRecord(it.getLong(0),it.getLong(1),it.getString(2),it.getInt(3),it.getLong(4),it.getLong(5),it.getLong(6),it.getInt(7),it.getLong(8))
         }
         return rows
     }
@@ -157,13 +182,17 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         val db=writableDatabase
         db.beginTransaction()
         try {
-            val row=db.rawQuery("SELECT grams,returned_grams,rate_paisa_per_kg,cost_paisa_per_kg,s.sale_id,s.customer_id FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE i.id=?",arrayOf(saleItemId.toString()))
-            var original=0; var returned=0; var rate=0L; var cost=0L; var saleId=0L; var customerId:Long?
+            val row=db.rawQuery("SELECT grams,returned_grams,rate_paisa_per_kg,cost_paisa_per_kg,s.sale_id,s.customer_id,discount_paisa,line_total_paisa FROM sale_items i JOIN sales s ON s.id=i.sale_id WHERE i.id=?",arrayOf(saleItemId.toString()))
+            var original=0; var returned=0; var rate=0L; var cost=0L; var saleId=0L; var customerId:Long?; var lineDiscount=0L; var lineGross=0L
             row.use { if(!it.moveToFirst()) throw IllegalArgumentException("Sale item not found")
-                original=it.getInt(0); returned=it.getInt(1); rate=it.getLong(2); cost=it.getLong(3); saleId=it.getLong(4); customerId=if(it.isNull(5)) null else it.getLong(5)
+                original=it.getInt(0); returned=it.getInt(1); rate=it.getLong(2); cost=it.getLong(3); saleId=it.getLong(4); customerId=if(it.isNull(5)) null else it.getLong(5); lineDiscount=it.getLong(6); lineGross=it.getLong(7)
             }
             require(grams<=original-returned) { "Return quantity exceeds remaining sold quantity" }
-            val amount=moneyForGrams(rate,grams); val costAmount=moneyForGrams(cost,grams)
+            val netLine = lineGross-lineDiscount
+            val cumulativeAfter = BigDecimal.valueOf(netLine).multiply(BigDecimal.valueOf(returned.toLong()+grams)).divide(BigDecimal.valueOf(original.toLong()),0,RoundingMode.HALF_UP).longValueExact()
+            val cumulativeBefore = BigDecimal.valueOf(netLine).multiply(BigDecimal.valueOf(returned.toLong())).divide(BigDecimal.valueOf(original.toLong()),0,RoundingMode.HALF_UP).longValueExact()
+            val amount = cumulativeAfter-cumulativeBefore
+            val costAmount=moneyForGrams(cost,grams)
             db.insertOrThrow("sale_returns",null,ContentValues().apply {
                 put("sale_item_id",saleItemId); put("grams",grams); put("amount_paisa",amount); put("cost_paisa",costAmount); put("created_at",now()); put("reason",reason)
             })
@@ -176,6 +205,54 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    fun settleBalance(customerId: Long, amountPaisa: Long, method: String) {
+        require(amountPaisa > 0 && method in setOf("CASH","BANK","EASYPAISA","JAZZCASH","OTHER"))
+        val db=writableDatabase; db.beginTransaction()
+        try {
+            val balance=db.rawQuery("SELECT balance_paisa FROM customers WHERE id=?",arrayOf(customerId.toString())).use { if(!it.moveToFirst()) throw IllegalArgumentException("Customer not found"); it.getLong(0) }
+            require(balance > 0 && amountPaisa <= balance) { "Settlement exceeds outstanding balance" }
+            val stamp=now()
+            db.insertOrThrow("payment_transactions",null,ContentValues().apply { put("customer_id",customerId); put("amount_paisa",amountPaisa); put("method",method); put("kind","BALANCE_SETTLEMENT"); put("created_at",stamp) })
+            db.insertOrThrow("ledger",null,ContentValues().apply { put("customer_id",customerId); put("title","Balance settlement ($method)"); put("amount_paisa",amountPaisa); put("type","RECEIVED"); put("created_at",stamp) })
+            db.execSQL("UPDATE customers SET balance_paisa=balance_paisa-? WHERE id=?",arrayOf(amountPaisa,customerId))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun reversePayment(paymentId: Long, reason: String) {
+        require(reason.isNotBlank())
+        val db=writableDatabase; db.beginTransaction()
+        try {
+            var customerId:Long?=null; var amount=0L; var kind=""; var saleId:Long?=null
+            db.rawQuery("SELECT customer_id,amount_paisa,kind,sale_id FROM payment_transactions WHERE id=? AND kind IN ('SALE_PAYMENT','BALANCE_SETTLEMENT')",arrayOf(paymentId.toString())).use {
+                if(!it.moveToFirst()) throw IllegalArgumentException("Payment not found or not reversible")
+                customerId=if(it.isNull(0)) null else it.getLong(0); amount=it.getLong(1); kind=it.getString(2); saleId=if(it.isNull(3)) null else it.getLong(3)
+            }
+            if(saleId!=null) {
+                val hasReturns=db.rawQuery("SELECT 1 FROM sale_returns r JOIN sale_items i ON i.id=r.sale_item_id WHERE i.sale_id=? LIMIT 1",arrayOf(saleId.toString())).use { it.moveToFirst() }
+                require(!hasReturns) { "Reverse or reconcile sale returns before reversing this payment" }
+            }
+            val reversed=db.rawQuery("SELECT 1 FROM payment_transactions WHERE reverses_payment_id=?",arrayOf(paymentId.toString())).use { it.moveToFirst() }
+            require(!reversed) { "Payment has already been reversed" }
+            val stamp=now()
+            db.insertOrThrow("payment_transactions",null,ContentValues().apply { if(customerId==null) putNull("customer_id") else put("customer_id",customerId); put("amount_paisa",amount); put("method","REVERSAL"); put("kind","REVERSAL"); put("created_at",stamp); put("reverses_payment_id",paymentId) })
+            if(customerId!=null) {
+                db.insertOrThrow("ledger",null,ContentValues().apply { put("customer_id",customerId); put("title","Payment reversed: $reason"); put("amount_paisa",amount); put("type","GAVE"); put("created_at",stamp) })
+                db.execSQL("UPDATE customers SET balance_paisa=balance_paisa+? WHERE id=?",arrayOf(amount,customerId))
+            }
+            if(kind=="SALE_PAYMENT") db.execSQL("UPDATE sales SET paid_paisa=MAX(0,paid_paisa-?) WHERE id=(SELECT sale_id FROM payment_transactions WHERE id=?)",arrayOf(amount,paymentId))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun paymentsForCustomer(customerId: Long): List<PaymentRecord> {
+        val rows=mutableListOf<PaymentRecord>()
+        readableDatabase.rawQuery("SELECT id,sale_id,amount_paisa,method,kind,created_at,reverses_payment_id FROM payment_transactions WHERE customer_id=? ORDER BY id DESC",arrayOf(customerId.toString())).use {
+            while(it.moveToNext()) rows += PaymentRecord(it.getLong(0),if(it.isNull(1)) null else it.getLong(1),it.getLong(2),it.getString(3),it.getString(4),it.getString(5),if(it.isNull(6)) null else it.getLong(6))
+        }
+        return rows
     }
 
     /**

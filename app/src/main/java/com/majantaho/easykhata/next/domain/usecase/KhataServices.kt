@@ -26,6 +26,9 @@ class LedgerService(private val repository: KhataRepository) {
         repository.addLedger(customerId, title.ifBlank { "Amount given" }, amountPaisa, "GAVE")
     fun recordReceived(customerId: Long, title: String, amountPaisa: Long) =
         repository.addLedger(customerId, title.ifBlank { "Amount received" }, amountPaisa, "RECEIVED")
+    fun settleBalance(customerId: Long, amountPaisa: Long, method: String) = repository.settleBalance(customerId, amountPaisa, method)
+    fun paymentHistory(customerId: Long): List<PaymentRecord> = repository.paymentsForCustomer(customerId)
+    fun reversePayment(paymentId: Long, reason: String) = repository.reversePayment(paymentId, reason)
 }
 
 class ProductService(private val repository: KhataRepository) {
@@ -51,7 +54,8 @@ data class SaleRequest(
     val notes: String = "",
     val discountPaisa: Long = 0,
     val paidPaisa: Long = 0,
-    val paymentMethod: String = "CASH"
+    val paymentMethod: String = "CASH",
+    val paymentParts: List<PaymentPart> = emptyList()
 )
 data class SaleResult(val sale: SaleRecord, val lines: List<SaleLineRecord>, val amountPaisa: Long)
 
@@ -82,7 +86,7 @@ class SalesService(private val repository: KhataRepository) {
                 ?: throw IllegalArgumentException("Selected customer does not exist")
         }
         val name = customer?.name ?: request.walkInCustomerName.ifBlank { "Walk-in customer" }
-        val sale = repository.createSale(request.customerId, name, saleLines, request.notes.trim(), request.discountPaisa, request.paidPaisa, request.paymentMethod)
+        val sale = repository.createSale(request.customerId, name, saleLines, request.notes.trim(), request.discountPaisa, request.paidPaisa, request.paymentMethod, request.paymentParts)
         return SaleResult(sale, repository.saleLines(sale.id), sale.totalPaisa)
     }
 
@@ -91,6 +95,8 @@ class SalesService(private val repository: KhataRepository) {
         require(saleId > 0)
         return repository.saleLines(saleId)
     }
+    fun paymentHistory(customerId: Long): List<PaymentRecord> = repository.paymentsForCustomer(customerId)
+    fun reversePayment(paymentId: Long, reason: String) = repository.reversePayment(paymentId, reason)
     fun recordReturn(saleItemId: Long, grams: Int, reason: String = "") {
         require(saleItemId > 0 && grams > 0)
         repository.addReturn(saleItemId, grams, reason.trim())
