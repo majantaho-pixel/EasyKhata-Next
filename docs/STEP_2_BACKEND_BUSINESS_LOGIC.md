@@ -18,4 +18,4 @@
 The current report query groups gross sales and cost by original sale month, while returns and returned cost are grouped by the month in which the return is recorded. The reporting screen must label this convention clearly. Taxes, operating expenses, inventory valuation, supplier payables and cash drawer reconciliation are outside this step.
 
 ## Not yet claimed
-This step adds repository and application service source code. Android compilation and runtime verification have not yet been performed. Compose screens, receipt PDF generation, WhatsApp sharing, backup/restore and automated tests remain separate tasks.
+This step adds repository and application service source code. The active customer-list and ledger-entry Compose flow now resolves its operations through CustomerService and LedgerService, via the repository interface. Android compilation and runtime verification have not yet been performed. Compose screens, receipt PDF generation, WhatsApp sharing, backup/restore and automated tests remain separate tasks.
