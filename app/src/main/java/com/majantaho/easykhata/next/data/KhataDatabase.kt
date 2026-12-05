@@ -115,16 +115,11 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
 
     fun deactivateProduct(id: Long) { writableDatabase.execSQL("UPDATE products SET active=0 WHERE id=?",arrayOf(id)) }
 
-    fun amountToGrams(amountPaisa: Long, ratePaisaPerKg: Long): Int {
-        require(amountPaisa > 0 && ratePaisaPerKg > 0)
-        return BigDecimal.valueOf(amountPaisa).multiply(BigDecimal.valueOf(1000))
-            .divide(BigDecimal.valueOf(ratePaisaPerKg),0,RoundingMode.HALF_UP).intValueExact()
-    }
+    fun amountToGrams(amountPaisa: Long, ratePaisaPerKg: Long): Int =
+        SaleQuantityCalculator.amountToGrams(amountPaisa, ratePaisaPerKg)
 
-    fun gramsToAmount(grams: Int, ratePaisaPerKg: Long): Long {
-        require(grams > 0 && ratePaisaPerKg > 0)
-        return moneyForGrams(ratePaisaPerKg,grams)
-    }
+    fun gramsToAmount(grams: Int, ratePaisaPerKg: Long): Long =
+        SaleQuantityCalculator.gramsToAmount(grams, ratePaisaPerKg)
 
     fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long = 0, paidPaisa: Long = 0, paymentMethod: String = "CASH", paymentParts: List<PaymentPart> = emptyList()): SaleRecord {
         require(lines.isNotEmpty() && lines.all { it.grams > 0 && it.ratePaisaPerKg > 0 && it.costPaisaPerKg >= 0 })
