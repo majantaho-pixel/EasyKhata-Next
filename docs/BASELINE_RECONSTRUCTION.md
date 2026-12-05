@@ -39,3 +39,30 @@ The installed app's private customer records, ledgers, bills, settings, and auth
 
 ## Release gate
 Do not label the first APK "same-to-same" or "complete" until the parity checklist has been executed on a real Android device and all known differences are documented.
+
+## Additional static-inspection findings
+
+### Database entities observed in the compiled DEX
+The app's embedded database strings include these application-domain entities:
+- `BusinessType`, `Business`
+- `Cashbook`, `CashbookTransaction`
+- `Document`, `DocumentDeleteQueue`
+- `Khata`, `KhataCustomer`, `KhataShareLink`, `KhataTransaction`
+- `reminder`, `invite`
+- `sale`, `sale_item`, `sale_product`
+
+These are schema/entity names found in the compiled package. The full columns, constraints, migration history, and server-side semantics still need to be extracted and verified before implementing a compatible data model.
+
+### Feature/module namespaces observed
+Static class identifiers indicate substantial modules for:
+- Authentication and account flows: `auth`, `guest`, `profile`, `deleteaccount`
+- Core business and ledger: `business`, `customer`, `sharedkhaata`, `transaction`, `cashbook`
+- Sales and inventory/catalogue: `sales`, `hub`, `khareedari`
+- Money-related functionality: `wallet`, `collection`
+- Operations and support: `sync`, `backup`, `recycle`, `reminder`, `pdf`, `businesscard`
+- App infrastructure: `db`, `network`, `applock`, `locale`, `permission`, `sms`, `calculator`
+
+The presence of a module name does not by itself prove its exact user-facing behaviour or whether it is enabled for every account/region. Each module must be mapped to actual screens and workflows.
+
+### Critical dependency: remote services
+The package includes authentication, network, synchronization, wallet, and account-related code. Some behaviour may depend on the original vendor's remote APIs or account entitlements. A local APK cannot reproduce those remote services. Any such workflow must be marked as server-dependent until a lawful, documented API or a user-owned backend is available; credentials, private endpoints, and secrets will not be guessed or embedded.
