@@ -11,6 +11,6 @@
 
 ## Remaining work
 - Split tender (multiple methods per sale), later settlement of an existing balance, and payment reversals are not included.
-- Sales return screen lists saved bills and line quantities; the owner can record partial/full returns in grams with an optional reason. Remaining quantity is enforced by the existing database transaction.
-- Receipt PDF still needs to display the discount and payment breakdown explicitly.
+- Sales return screen lists saved bills and line quantities; the owner can record partial/full returns in grams with an optional reason. Remaining quantity is enforced by the database transaction. Returns on discounted bills are deliberately disabled until proportional discount allocation is implemented, preventing an incorrect over-refund.
+- Receipt PDFs now display subtotal, discount, final total, amount received, payment method, and remaining balance.
 - Source has not yet been compiled or tested on a device. GitHub Actions remains untriggered until all implementation steps are complete.

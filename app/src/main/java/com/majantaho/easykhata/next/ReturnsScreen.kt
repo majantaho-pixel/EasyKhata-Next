@@ -33,6 +33,9 @@ internal fun ReturnsScreen(
                     Text(sale.receiptNo, style = MaterialTheme.typography.titleMedium)
                     Text("${sale.customerName} • ${sale.createdAt}")
                     Text("Net bill: Rs ${String.format(Locale.US, "%,.2f", sale.totalPaisa / 100.0)}")
+                    if (sale.discountPaisa > 0) {
+                        Text("Returns for discounted bills are temporarily disabled until discount allocation is added to the refund calculation.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                     val lines = sales.lines(sale.id)
                     lines.forEach { line ->
                         val remaining = line.grams - line.returnedGrams
@@ -41,7 +44,7 @@ internal fun ReturnsScreen(
                                 Text(line.productName, style = MaterialTheme.typography.bodyMedium)
                                 Text("Sold ${line.grams} g • Returned ${line.returnedGrams} g • Remaining ${remaining} g", style = MaterialTheme.typography.bodySmall)
                             }
-                            TextButton(enabled = remaining > 0, onClick = { selected = sale to line }) { Text("Return") }
+                            TextButton(enabled = remaining > 0 && sale.discountPaisa == 0L, onClick = { selected = sale to line }) { Text("Return") }
                         }
                     }
                 }
