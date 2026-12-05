@@ -93,7 +93,7 @@ fun KhataApp(db: KhataDatabase) {
                     items(entries, key = { it.id }) { item ->
                         ListItem(
                             headlineContent = { Text(item.title) },
-                            supportingContent = { Text("${item.date} • ${if (item.type == "GAVE") "Mainay Diye" else "Mainay Liye"}") },
+                            supportingContent = { Text("${item.date} • ${if (item.type == "GAVE" || item.type == "SALE") "Mainay Diye" else "Mainay Liye"}") },
                             trailingContent = { Text("Rs ${item.amount}") }
                         )
                         HorizontalDivider()
