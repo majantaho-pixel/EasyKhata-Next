@@ -1,5 +1,6 @@
 package com.majantaho.easykhata.next.domain.usecase
 
+import com.majantaho.easykhata.next.data.SaleLineInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -119,7 +120,8 @@ class MoneyParserTest {
         assertEquals(118, grams)
         // The sale line retains the exact Rs 200 entered by the customer;
         // the rounded 118 g is its display/quantity approximation.
-        assertEquals(20_000L, enteredAmount)
+        val saleLine = SaleLineInput(1L, "Test product", grams, 170_000L, 0L, enteredAmount)
+        assertEquals(enteredAmount, saleLine.lineTotalPaisaOverride)
         assertEquals(20_060L, SaleQuantityCalculator.gramsToAmount(grams, 170_000L))
     }
 
