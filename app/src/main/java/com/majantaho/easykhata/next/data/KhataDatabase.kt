@@ -14,7 +14,7 @@ import java.util.Locale
 
 data class CustomerRecord(val id: Long, val name: String, val phone: String, val balancePaisa: Long)
 data class ProductRecord(val id: Long, val name: String, val ratePaisaPerKg: Long, val costPaisaPerKg: Long)
-data class SaleLineInput(val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long)
+data class SaleLineInput(val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long, val lineTotalPaisaOverride: Long? = null)
 data class SaleRecord(val id: Long, val receiptNo: String, val customerId: Long?, val customerName: String, val totalPaisa: Long, val createdAt: String, val discountPaisa: Long = 0, val paidPaisa: Long = 0, val paymentMethod: String = "CASH")
 data class SaleLineRecord(val id: Long, val productId: Long, val productName: String, val grams: Int, val ratePaisaPerKg: Long, val costPaisaPerKg: Long, val totalPaisa: Long, val returnedGrams: Int, val discountPaisa: Long = 0)
 data class PaymentPart(val amountPaisa: Long, val method: String)
@@ -124,11 +124,11 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
         SaleQuantityCalculator.gramsToAmount(grams, ratePaisaPerKg)
 
     fun createSale(customerId: Long?, customerName: String, lines: List<SaleLineInput>, notes: String, discountPaisa: Long = 0, paidPaisa: Long = 0, paymentMethod: String = "CASH", paymentParts: List<PaymentPart> = emptyList()): SaleRecord {
-        require(lines.isNotEmpty() && lines.all { it.grams > 0 && it.ratePaisaPerKg > 0 && it.costPaisaPerKg >= 0 })
+        require(lines.isNotEmpty() && lines.all { it.grams > 0 && it.ratePaisaPerKg > 0 && it.costPaisaPerKg >= 0 && (it.lineTotalPaisaOverride == null || it.lineTotalPaisaOverride > 0) })
         val db=writableDatabase
         db.beginTransaction()
         try {
-            val gross=lines.sumOf { moneyForGrams(it.ratePaisaPerKg,it.grams) }
+            val gross=lines.sumOf { it.lineTotalPaisaOverride ?: moneyForGrams(it.ratePaisaPerKg,it.grams) }
             require(discountPaisa in 0 until gross) { "Discount must be lower than the bill subtotal" }
             val total = gross - discountPaisa
             require(paidPaisa in 0..total) { "Paid amount cannot exceed the discounted total" }
@@ -147,7 +147,7 @@ class KhataDatabase(context: Context) : SQLiteOpenHelper(context, "easykhata_nex
             })
             var discountAllocated = 0L
             lines.forEachIndexed { index, line ->
-                val lineGross = moneyForGrams(line.ratePaisaPerKg,line.grams)
+                val lineGross = line.lineTotalPaisaOverride ?: moneyForGrams(line.ratePaisaPerKg,line.grams)
                 val lineDiscount = if (index == lines.lastIndex) discountPaisa - discountAllocated else
                     BigDecimal.valueOf(discountPaisa).multiply(BigDecimal.valueOf(lineGross)).divide(BigDecimal.valueOf(gross),0,RoundingMode.HALF_UP).longValueExact().coerceAtMost(discountPaisa-discountAllocated)
                 discountAllocated += lineDiscount
