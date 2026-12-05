@@ -65,6 +65,10 @@ private fun screenLabel(screen: Screen, language: String): String {
 private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
 private fun money(paisa: Long): String = "Rs " + String.format(Locale.US, "%,.2f", paisa / 100.0)
 private fun todayMonth(): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+private fun receiptDate(value: String): String = runCatching {
+    val parsed = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(value)
+    if (parsed == null) value else SimpleDateFormat("d MMM yyyy · h:mm a", Locale.US).format(parsed)
+}.getOrDefault(value)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -792,17 +796,18 @@ private fun ReceiptPreviewScreen(
                         Text(if (selectedTab == 0) "RECEIPT" else "INVOICE", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(if (selectedTab == 0) "Receipt No." else "Invoice No.")
-                            Text(if (selectedTab == 0) sale.receiptNo else "INV-${sale.id}", fontWeight = FontWeight.SemiBold)
+                            Text(if (selectedTab == 0) "Receipt" else "Invoice")
+                            Text("INV-${sale.id}", fontWeight = FontWeight.SemiBold)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Date")
-                            Text(sale.createdAt)
+                            Text(receiptDate(sale.createdAt))
+                            Text(if (sale.paidPaisa == 0L) "Udhaar" else if (sale.paidPaisa < sale.totalPaisa) "Partial" else sale.paymentMethod, fontWeight = FontWeight.Medium)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Customer")
                             Text(sale.customerName, fontWeight = FontWeight.SemiBold)
                         }
+                        Text("Receipt ID: ${sale.receiptNo}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Item", Modifier.weight(1.6f), fontWeight = FontWeight.SemiBold)
