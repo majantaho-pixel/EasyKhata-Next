@@ -32,7 +32,7 @@ import java.util.Locale
 
 private enum class Screen(val label: String) {
     HOME("Overview"), CUSTOMERS("Customers"), PRODUCTS("Products"),
-    SALES("Sales"), REPORTS("Reports"), SETTINGS("Settings")
+    SALES("Sales"), RETURNS("Returns"), REPORTS("Reports"), SETTINGS("Settings")
 }
 private data class CartLine(val product: ProductRecord, val grams: Int, val totalPaisa: Long)
 private fun money(paisa: Long): String = "Rs " + String.format(Locale.US, "%,.2f", paisa / 100.0)
@@ -118,7 +118,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
         },
         bottomBar = {
             NavigationBar {
-                listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.REPORTS, Screen.SETTINGS).forEach { item ->
+                listOf(Screen.HOME, Screen.CUSTOMERS, Screen.PRODUCTS, Screen.SALES, Screen.RETURNS, Screen.REPORTS, Screen.SETTINGS).forEach { item ->
                     NavigationBarItem(
                         selected = screen == item && selectedCustomer == null,
                         onClick = { screen = item; selectedCustomer = null },
@@ -128,6 +128,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                                 Screen.CUSTOMERS -> Icons.Default.People
                                 Screen.PRODUCTS -> Icons.Default.Inventory2
                                 Screen.SALES -> Icons.Default.ReceiptLong
+                                Screen.RETURNS -> Icons.Default.AssignmentReturn
                                 Screen.REPORTS -> Icons.Default.Analytics
                                 Screen.SETTINGS -> Icons.Default.Settings
                             }, contentDescription = item.label)
@@ -156,6 +157,7 @@ private fun EasyKhataApp(repository: KhataRepository, database: KhataDatabase, o
                     runCatching { products.archive(it); refresh++ }.onFailure { message = it.message ?: "Could not archive product" }
                 })
                 Screen.SALES -> SalesScreen(saleRows, onShare = { sale -> runCatching { OfflineSharingBackup.createReceipt(context, sale, sales.lines(sale.id), settings.get("business_name", "My Business")) }.onSuccess { OfflineSharingBackup.sharePdf(context, it, "Share receipt") }.onFailure { backupMessage = it.message } })
+                Screen.RETURNS -> ReturnsScreen(saleRows, sales, onChanged = { refresh++ }, onError = { message = it })
                 Screen.REPORTS -> ReportsScreen(report, month)
                 Screen.SETTINGS -> SettingsScreen(settings, onChooseFolder = { folderPicker.launch(null) }, onBackup = { runCatching { val tree = OfflineSharingBackup.backupFolder(context) ?: error("Choose a backup folder first"); OfflineSharingBackup.createBackup(context, context.getDatabasePath("easykhata_next_local.db")).also { OfflineSharingBackup.copyBackupToFolder(context, it, tree) } }.onSuccess { backupMessage = "Backup saved: " + it.name }.onFailure { backupMessage = it.message ?: "Backup failed" } }, onRestore = { restorePicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) })
             }

@@ -11,6 +11,6 @@
 
 ## Remaining work
 - Split tender (multiple methods per sale), later settlement of an existing balance, and payment reversals are not included.
-- Sales return entry UI remains pending; the database/service return operation already exists.
-- Receipt PDF must still display the discount and payment breakdown.
+- Sales return screen lists saved bills and line quantities; the owner can record partial/full returns in grams with an optional reason. Remaining quantity is enforced by the existing database transaction.
+- Receipt PDF still needs to display the discount and payment breakdown explicitly.
 - Source has not yet been compiled or tested on a device. GitHub Actions remains untriggered until all implementation steps are complete.
