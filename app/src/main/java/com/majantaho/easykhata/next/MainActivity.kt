@@ -900,9 +900,15 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                     keyboardOptions = KeyboardOptions(keyboardType = if (mode == SaleQuantityMode.WEIGHT_GRAMS) KeyboardType.Number else KeyboardType.Decimal),
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (product != null && valid) {
-                    val grams = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toIntOrNull() ?: 0
-                        else runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
-                    Text("Approx. weight: $grams g", style = MaterialTheme.typography.bodySmall)
+                    if (mode == SaleQuantityMode.WEIGHT_GRAMS) {
+                        val grams = quantity.toIntOrNull() ?: 0
+                        val amount = runCatching { SaleQuantityCalculator.gramsToAmount(grams, product.ratePaisaPerKg) }.getOrDefault(0L)
+                        Text("Calculated amount: ${money(amount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        val enteredAmount = runCatching { MoneyParser.rupeesToPaisa(quantity) }.getOrDefault(0L)
+                        val grams = runCatching { SalesServiceAmountPreview(quantity, product.ratePaisaPerKg) }.getOrDefault(0)
+                        Text("Approx. weight: ${grams} g  •  Bill amount: ${money(enteredAmount)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 OutlinedButton(onClick = {
                     val qty = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()
@@ -917,11 +923,28 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
                 Text("Bill items (${cart.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 cart.forEachIndexed { index, line ->
                     val p = products.firstOrNull { it.id == line.productId }
+                    val grams = if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) line.quantity.toInt() else
+                        p?.let { runCatching { SaleQuantityCalculator.amountToGrams(line.quantity, it.ratePaisaPerKg) }.getOrDefault(0) } ?: 0
+                    val amount = if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else
+                        p?.let { runCatching { SaleQuantityCalculator.gramsToAmount(grams, it.ratePaisaPerKg) }.getOrDefault(0L) } ?: 0L
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${p?.name ?: "Product"} • ${if (line.quantityMode == SaleQuantityMode.WEIGHT_GRAMS) "${line.quantity} g" else money(line.quantity)}",
-                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.weight(1f)) {
+                            Text(p?.name ?: "Product", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("${grams} g • ${money(amount)}", style = MaterialTheme.typography.bodySmall)
+                        }
                         IconButton(onClick = { cart.removeAt(index) }) { Icon(Icons.Default.Close, "Remove item") }
                     }
+                }
+                val billPreview = cart.sumOf { line ->
+                    if (line.quantityMode == SaleQuantityMode.AMOUNT_PAISA) line.quantity else {
+                        val p = products.firstOrNull { it.id == line.productId }
+                        p?.let { SaleQuantityCalculator.gramsToAmount(line.quantity.toInt(), it.ratePaisaPerKg) } ?: 0L
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Bill total", fontWeight = FontWeight.Bold)
+                    Text(money(billPreview), fontWeight = FontWeight.Bold)
                 }
             }
             OutlinedTextField(discountText, { discountText = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Discount (Rs, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
