@@ -185,7 +185,7 @@ private fun OverviewScreen(customerCount: Int, productCount: Int, saleCount: Int
         item { Text("Business overview", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SummaryCard("Customers", customerCount.toString(), Modifier.weight(1f), onCustomers)
-            SummaryCard("Products", productCount.toString(), Modifier.weight(1f) {})
+            SummaryCard("Products", productCount.toString(), Modifier.weight(1f), {})
         } }
         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SummaryCard("Sales", saleCount.toString(), Modifier.weight(1f), onSale)
@@ -396,7 +396,8 @@ private fun SaleDialog(customers: List<CustomerRecord>, products: List<ProductRe
     var quantity by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     val product = products.firstOrNull { it.id == productId }
-    val valid = product != null && quantity.toLongOrNull()?.let { it > 0 } == true
+    val validQuantity = if (mode == SaleQuantityMode.WEIGHT_GRAMS) quantity.toLongOrNull()?.let { it > 0 } == true else runCatching { MoneyParser.rupeesToPaisa(quantity) > 0 }.getOrDefault(false)
+    val valid = product != null && validQuantity
     AlertDialog(onDismissRequest = onDismiss, title = { Text("New sale") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ExposedDropdownMenuBox(expanded = customerExpanded, onExpandedChange = { customerExpanded = it }) {
