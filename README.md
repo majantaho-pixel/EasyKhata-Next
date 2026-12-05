@@ -17,3 +17,8 @@ A build is not considered a baseline release until the core workflows have been 
 
 ## Current status
 Repository scope and initial APK findings are being documented. The supplied XAPK is a compiled distribution, not the original source project; behavioural reconstruction therefore requires static APK analysis plus screen-by-screen runtime evidence.
+
+## Project documentation
+- [Baseline reconstruction and APK analysis](docs/BASELINE_RECONSTRUCTION.md)
+- [Confirmed product requirements: purchase cost, profit, customer receipts, flexible sales](docs/FEATURE_REQUIREMENTS.md)
+
